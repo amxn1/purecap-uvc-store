@@ -15,8 +15,9 @@ export function Wordmark() {
 const navigation = [{ href: "/shop", label: "Shop" }, { href: "/how-it-works", label: "How it works" }, { href: "/care", label: "Care & support" }];
 
 export function Shell({ children }: { children: ReactNode }) {
-  const isAdmin = usePathname().startsWith("/admin");
-  return <StoreProvider><a className="skip-link" href="#main">Skip to content</a>{isAdmin ? children : <><Header /><main id="main">{children}</main><Footer /></>}</StoreProvider>;
+  const pathname = usePathname();
+  const isFullViewport = pathname === "/" || pathname.startsWith("/admin");
+  return <StoreProvider><a className="skip-link" href="#main">Skip to content</a>{isFullViewport ? children : <><Header /><main id="main">{children}</main><Footer /></>}</StoreProvider>;
 }
 
 function Header() {
