@@ -89,8 +89,8 @@ export function PureCapBottle3D({
   const bodyMatRef = useRef<THREE.MeshPhysicalMaterial | null>(null);
   const capMatRef = useRef<THREE.MeshPhysicalMaterial | null>(null);
   const activeRef = useRef(isActive);
-  const manualOpenRef = useRef<boolean | null>(null);
-  const [capState, setCapState] = useState<"auto" | "open" | "closed">("auto");
+  const manualOpenRef = useRef<boolean | null>(true);
+  const [capState, setCapState] = useState<"auto" | "open" | "closed">("open");
 
   useEffect(() => {
     activeRef.current = isActive;
@@ -402,14 +402,15 @@ export function PureCapBottle3D({
     let dragDistance = 0;
     let lastX = 0;
     let lastY = 0;
-    let targetRotY = 0.2;
-    let targetRotX = 0.08;
-    let curRotY = 0.2;
-    let curRotX = 0.08;
+    let targetRotY = 0.28;
+    let targetRotX = 0.1;
+    let curRotY = 0.28;
+    let curRotX = 0.1;
     let userRotated = false;
-    let curLift = 0;
-    let curSpin = 0;
-    let curCapTilt = 0;
+    let curLift = 1;
+    let curSpin = Math.PI * 2;
+    let curCapTilt = 0.85;
+    let curCapTiltZ = -0.28;
 
     const onPointerDown = (e: PointerEvent) => {
       e.stopPropagation();
@@ -483,13 +484,15 @@ export function PureCapBottle3D({
       let targetLift = 0;
       let targetSpin = 0;
       let targetCapTilt = 0;
+      let targetCapTiltZ = 0;
       let uvcPower = 0.4;
       let ledPulse = 1.0;
 
       if (manualOpenRef.current === true) {
         targetLift = 1;
         targetSpin = Math.PI * 2;
-        targetCapTilt = 1.05;
+        targetCapTilt = 0.85;
+        targetCapTiltZ = -0.28;
         uvcPower = 2.6 + Math.sin(elapsed * 5) * 0.5;
       } else if (manualOpenRef.current === false) {
         targetLift = 0;
@@ -530,8 +533,8 @@ export function PureCapBottle3D({
       }
 
       if (!userRotated) {
-        targetRotY = Math.sin(elapsed * 0.55) * 0.28;
-        targetRotX = 0.08 + Math.sin(elapsed * 0.4) * 0.05;
+        targetRotY = 0.28 + Math.sin(elapsed * 0.55) * 0.14;
+        targetRotX = 0.1 + Math.sin(elapsed * 0.4) * 0.03;
       }
 
       curRotY += (targetRotY - curRotY) * 0.12;
@@ -539,15 +542,18 @@ export function PureCapBottle3D({
       curLift += (targetLift - curLift) * 0.14;
       curSpin += (targetSpin - curSpin) * 0.14;
       curCapTilt += (targetCapTilt - curCapTilt) * 0.14;
+      curCapTiltZ += (targetCapTiltZ - curCapTiltZ) * 0.14;
 
       bottleRoot.position.y = -0.2 + Math.sin(elapsed * 1.5) * 0.04;
       bottleRoot.rotation.y = curRotY;
       bottleRoot.rotation.x = curRotX;
 
-      capGroup.position.y = capSeatedY + curLift * 1.05;
-      capGroup.position.z = curCapTilt * 0.22;
+      capGroup.position.y = capSeatedY + curLift * 1.05 + Math.sin(elapsed * 2.0) * 0.03 * curLift;
+      capGroup.position.x = curCapTiltZ * 0.22;
+      capGroup.position.z = curCapTilt * 0.18;
       capGroup.rotation.y = curSpin;
       capGroup.rotation.x = curCapTilt;
+      capGroup.rotation.z = curCapTiltZ;
 
       uvcLight.intensity = uvcPower;
       uvcRingMat.emissiveIntensity = 1.2 + uvcPower * 0.6;
