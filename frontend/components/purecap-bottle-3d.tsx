@@ -59,6 +59,40 @@ function createBrushedSteelTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function createWaterRippleTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const img = ctx.createImageData(size, size);
+    const d = img.data;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const u = (x / size) * Math.PI * 2;
+        const v = (y / size) * Math.PI * 2;
+        const wave =
+          Math.sin(u * 4 + Math.sin(v * 2)) * 0.4 +
+          Math.cos(v * 6 - u * 2) * 0.35 +
+          Math.sin((u + v) * 5) * 0.25;
+        const val = Math.max(0, Math.min(255, Math.floor(128 + wave * 64)));
+        const idx = (y * size + x) * 4;
+        d[idx] = val;
+        d[idx + 1] = val;
+        d[idx + 2] = 255;
+        d[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(5, 2);
+  return tex;
+}
+
 function createBottleLabelTexture(): THREE.CanvasTexture {
   const w = 1024;
   const h = 256;
@@ -397,79 +431,89 @@ export function PureCapBottle3D({
     uvcLight.position.set(0, -0.45, 0);
     capGroup.add(uvcLight);
 
-    // 4. Flowing 3D Water Ribbons & Spiral Droplets around the bottle
+    // 4. Realistic Live-Rippling Liquid Water Stream & Micro-Splashes
     const waterGroup = new THREE.Group();
     bottleRoot.add(waterGroup);
 
+    const waterRippleTex = createWaterRippleTexture();
     const waterMat = new THREE.MeshPhysicalMaterial({
-      color: 0xe6f7ff,
-      roughness: 0.05,
-      metalness: 0.02,
-      transmission: 0.9,
-      ior: 1.333,
-      thickness: 0.35,
+      color: 0xcceeff,
+      roughness: 0.03,
+      metalness: 0.06,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
+      clearcoatRoughness: 0.02,
+      bumpMap: waterRippleTex,
+      bumpScale: 0.025,
       transparent: true,
-      opacity: 0.86,
-      envMapIntensity: 1.8,
+      opacity: 0.68,
+      depthWrite: false,
+      envMapIntensity: 2.6,
+      side: THREE.DoubleSide,
     });
 
-    function createWaterRibbon(phaseOffset: number, radiusScale: number, yMin: number, yMax: number) {
-      const pts: THREE.Vector3[] = [];
-      const segments = 96;
-      const turns = 2.3;
-      for (let i = 0; i <= segments; i++) {
-        const t = i / segments;
-        const angle = phaseOffset + t * Math.PI * 2 * turns;
-        const r = (1.06 + Math.sin(t * Math.PI * 3) * 0.1) * radiusScale;
-        const y = yMin + t * (yMax - yMin);
-        pts.push(new THREE.Vector3(Math.cos(angle) * r, y, Math.sin(angle) * r));
-      }
-      const curve = new THREE.CatmullRomCurve3(pts);
-      const geo = new THREE.TubeGeometry(curve, 96, 0.055, 12, false);
-
-      // Taper both ends of the water stream smoothly
-      const pos = geo.attributes.position;
-      const center = new THREE.Vector3();
-      const v = new THREE.Vector3();
-      const radialSegs = 13; // 12 + 1 seam vertex
-      for (let i = 0; i <= 96; i++) {
-        const t = i / 96;
-        const taper = Math.sin(t * Math.PI);
-        const scale = 0.15 + 0.95 * Math.pow(taper, 0.55);
-        curve.getPointAt(t, center);
-        for (let j = 0; j < radialSegs; j++) {
-          const idx = i * radialSegs + j;
-          if (idx < pos.count) {
-            v.fromBufferAttribute(pos, idx);
-            v.sub(center).multiplyScalar(scale).add(center);
-            pos.setXYZ(idx, v.x, v.y, v.z);
-          }
-        }
-      }
-      geo.computeVertexNormals();
+    // Parametric ribbon mesh whose vertices undulate in real time like liquid
+    const uSegs = 110;
+    const vSegs = 14;
+    function buildDynamicWaterRibbon() {
+      const geo = new THREE.PlaneGeometry(1, 1, uSegs, vSegs);
       return new THREE.Mesh(geo, waterMat);
     }
 
-    const ribbon1 = createWaterRibbon(0, 1.0, -1.55, 1.35);
-    const ribbon2 = createWaterRibbon(Math.PI, 1.06, -1.35, 1.55);
-    waterGroup.add(ribbon1, ribbon2);
+    const streamA = buildDynamicWaterRibbon();
+    const streamB = buildDynamicWaterRibbon();
+    waterGroup.add(streamA, streamB);
 
-    // Flowing 3D water droplets orbiting upward along the spiral
-    const dropletGeo = new THREE.SphereGeometry(0.048, 16, 16);
-    const droplets: { mesh: THREE.Mesh; phase: number; speed: number; radius: number; scale: number }[] = [];
-    for (let i = 0; i < 24; i++) {
+    function updateWaterRibbon(
+      mesh: THREE.Mesh,
+      elapsed: number,
+      phaseOffset: number,
+      yStart: number,
+      yEnd: number,
+      turns: number,
+      baseWidth: number,
+    ) {
+      const pos = mesh.geometry.attributes.position;
+      const cols = uSegs + 1;
+      const rows = vSegs + 1;
+      for (let iy = 0; iy < rows; iy++) {
+        const vFrac = iy / vSegs - 0.5; // -0.5 to +0.5 across ribbon width
+        for (let ix = 0; ix < cols; ix++) {
+          const t = ix / uSegs; // 0 to 1 along stream
+          const envelope = Math.sin(t * Math.PI);
+          const taper = Math.pow(envelope, 0.45);
+          const flowWave = Math.sin(t * 14 - elapsed * 4.5 + phaseOffset) * 0.055 * taper;
+          const secondaryWave = Math.cos(t * 22 - elapsed * 6.2 + phaseOffset * 2) * 0.025 * taper;
+
+          const angle = phaseOffset + t * Math.PI * 2 * turns - elapsed * 0.9;
+          const r = 0.98 + (1 - t) * 0.16 + flowWave + secondaryWave;
+          const yCenter = yStart + t * (yEnd - yStart) + Math.sin(t * 10 - elapsed * 3.8 + phaseOffset) * 0.05 * taper;
+
+          const width = baseWidth * taper * (0.8 + 0.25 * Math.sin(t * 18 - elapsed * 5.0));
+          const y = yCenter + vFrac * width;
+          const rOut = r + Math.cos(vFrac * Math.PI) * 0.035 * taper;
+
+          const idx = iy * cols + ix;
+          pos.setXYZ(idx, Math.cos(angle) * rOut, y, Math.sin(angle) * rOut);
+        }
+      }
+      pos.needsUpdate = true;
+      mesh.geometry.computeVertexNormals();
+    }
+
+    // Fine organic splash droplets
+    const dropletGeo = new THREE.SphereGeometry(0.032, 12, 12);
+    const droplets: { mesh: THREE.Mesh; phase: number; speed: number; radius: number; scale: number; drift: number }[] = [];
+    for (let i = 0; i < 28; i++) {
       const mesh = new THREE.Mesh(dropletGeo, waterMat);
-      const scale = 0.45 + (i % 5) * 0.22;
-      mesh.scale.set(scale, scale * 1.35, scale);
+      const scale = 0.25 + ((i * 7) % 10) * 0.09;
       waterGroup.add(mesh);
       droplets.push({
         mesh,
-        phase: (i / 24) * Math.PI * 2,
-        speed: 0.22 + (i % 3) * 0.05,
-        radius: 1.04 + (i % 4) * 0.08,
+        phase: (i / 28) * Math.PI * 2 + (i % 3) * 0.4,
+        speed: 0.28 + (i % 5) * 0.05,
+        radius: 0.96 + (i % 6) * 0.06,
         scale,
+        drift: ((i % 7) - 3) * 0.04,
       });
     }
 
@@ -636,20 +680,20 @@ export function PureCapBottle3D({
       quartzMat.emissiveIntensity = 0.25 + uvcPower * 0.22;
       topLedMat.emissiveIntensity = ledPulse;
 
-      // Animate flowing water ribbons & rising droplets
-      ribbon1.rotation.y = elapsed * 0.85;
-      ribbon1.position.y = Math.sin(elapsed * 2.2) * 0.06;
-      ribbon2.rotation.y = elapsed * 0.72 + 0.4;
-      ribbon2.position.y = Math.cos(elapsed * 1.9) * 0.07;
+      // Animate live rippling water streams & splash droplets
+      waterRippleTex.offset.x = -elapsed * 0.9;
+      waterRippleTex.offset.y = elapsed * 0.35;
+      updateWaterRibbon(streamA, elapsed, 0, -1.45, 1.35, 1.65, 0.26);
+      updateWaterRibbon(streamB, elapsed, Math.PI, -1.15, 1.55, 1.45, 0.2);
 
       for (const d of droplets) {
         const t = (elapsed * d.speed + d.phase / (Math.PI * 2)) % 1;
-        const angle = d.phase + t * Math.PI * 4.5 + elapsed * 0.6;
-        const y = -1.6 + t * 3.15;
-        const r = d.radius + Math.sin(t * Math.PI * 2) * 0.08;
+        const angle = d.phase + t * Math.PI * 3.2 - elapsed * 0.85;
+        const y = -1.5 + t * 3.1;
+        const r = d.radius + Math.sin(t * Math.PI * 3 + elapsed * 2) * 0.07 + d.drift;
         d.mesh.position.set(Math.cos(angle) * r, y, Math.sin(angle) * r);
         const fade = Math.sin(t * Math.PI);
-        d.mesh.scale.setScalar(d.scale * (0.3 + 0.85 * fade));
+        d.mesh.scale.set(d.scale * fade, d.scale * 1.45 * fade, d.scale * fade);
       }
 
       renderer.render(scene, camera);
@@ -667,8 +711,9 @@ export function PureCapBottle3D({
       powderBump.dispose();
       brushedTex.dispose();
       labelTex.dispose();
-      ribbon1.geometry.dispose();
-      ribbon2.geometry.dispose();
+      waterRippleTex.dispose();
+      streamA.geometry.dispose();
+      streamB.geometry.dispose();
       dropletGeo.dispose();
       waterMat.dispose();
       envTex.dispose();
