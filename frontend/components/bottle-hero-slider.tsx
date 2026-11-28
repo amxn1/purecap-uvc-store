@@ -74,7 +74,7 @@ const SLIDES: BottleSlide[] = [
     name: "PureCap Mini",
     backdrop: "#E8D494",
     bottleColor: "#e2b22c",
-    bottleFilter: "sepia(0.32) saturate(0.9) brightness(1.06)",
+    bottleFilter: "hue-rotate(-75deg) saturate(1.9) brightness(1.35)",
     bottleBox: { x: 420, y: 110, w: 600, h: 590 },
     href: "/shop",
     pieces: [
