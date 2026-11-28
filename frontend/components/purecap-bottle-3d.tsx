@@ -397,6 +397,82 @@ export function PureCapBottle3D({
     uvcLight.position.set(0, -0.45, 0);
     capGroup.add(uvcLight);
 
+    // 4. Flowing 3D Water Ribbons & Spiral Droplets around the bottle
+    const waterGroup = new THREE.Group();
+    bottleRoot.add(waterGroup);
+
+    const waterMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe6f7ff,
+      roughness: 0.05,
+      metalness: 0.02,
+      transmission: 0.9,
+      ior: 1.333,
+      thickness: 0.35,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      transparent: true,
+      opacity: 0.86,
+      envMapIntensity: 1.8,
+    });
+
+    function createWaterRibbon(phaseOffset: number, radiusScale: number, yMin: number, yMax: number) {
+      const pts: THREE.Vector3[] = [];
+      const segments = 96;
+      const turns = 2.3;
+      for (let i = 0; i <= segments; i++) {
+        const t = i / segments;
+        const angle = phaseOffset + t * Math.PI * 2 * turns;
+        const r = (1.06 + Math.sin(t * Math.PI * 3) * 0.1) * radiusScale;
+        const y = yMin + t * (yMax - yMin);
+        pts.push(new THREE.Vector3(Math.cos(angle) * r, y, Math.sin(angle) * r));
+      }
+      const curve = new THREE.CatmullRomCurve3(pts);
+      const geo = new THREE.TubeGeometry(curve, 96, 0.055, 12, false);
+
+      // Taper both ends of the water stream smoothly
+      const pos = geo.attributes.position;
+      const center = new THREE.Vector3();
+      const v = new THREE.Vector3();
+      const radialSegs = 13; // 12 + 1 seam vertex
+      for (let i = 0; i <= 96; i++) {
+        const t = i / 96;
+        const taper = Math.sin(t * Math.PI);
+        const scale = 0.15 + 0.95 * Math.pow(taper, 0.55);
+        curve.getPointAt(t, center);
+        for (let j = 0; j < radialSegs; j++) {
+          const idx = i * radialSegs + j;
+          if (idx < pos.count) {
+            v.fromBufferAttribute(pos, idx);
+            v.sub(center).multiplyScalar(scale).add(center);
+            pos.setXYZ(idx, v.x, v.y, v.z);
+          }
+        }
+      }
+      geo.computeVertexNormals();
+      return new THREE.Mesh(geo, waterMat);
+    }
+
+    const ribbon1 = createWaterRibbon(0, 1.0, -1.55, 1.35);
+    const ribbon2 = createWaterRibbon(Math.PI, 1.06, -1.35, 1.55);
+    waterGroup.add(ribbon1, ribbon2);
+
+    // Flowing 3D water droplets orbiting upward along the spiral
+    const dropletGeo = new THREE.SphereGeometry(0.048, 16, 16);
+    const droplets: { mesh: THREE.Mesh; phase: number; speed: number; radius: number; scale: number }[] = [];
+    for (let i = 0; i < 24; i++) {
+      const mesh = new THREE.Mesh(dropletGeo, waterMat);
+      const scale = 0.45 + (i % 5) * 0.22;
+      mesh.scale.set(scale, scale * 1.35, scale);
+      waterGroup.add(mesh);
+      droplets.push({
+        mesh,
+        phase: (i / 24) * Math.PI * 2,
+        speed: 0.22 + (i % 3) * 0.05,
+        radius: 1.04 + (i % 4) * 0.08,
+        scale,
+      });
+    }
+
     // Interactive 360° multi-axis drag rotation + click-to-toggle cap
     let isDragging = false;
     let dragDistance = 0;
@@ -560,6 +636,22 @@ export function PureCapBottle3D({
       quartzMat.emissiveIntensity = 0.25 + uvcPower * 0.22;
       topLedMat.emissiveIntensity = ledPulse;
 
+      // Animate flowing water ribbons & rising droplets
+      ribbon1.rotation.y = elapsed * 0.85;
+      ribbon1.position.y = Math.sin(elapsed * 2.2) * 0.06;
+      ribbon2.rotation.y = elapsed * 0.72 + 0.4;
+      ribbon2.position.y = Math.cos(elapsed * 1.9) * 0.07;
+
+      for (const d of droplets) {
+        const t = (elapsed * d.speed + d.phase / (Math.PI * 2)) % 1;
+        const angle = d.phase + t * Math.PI * 4.5 + elapsed * 0.6;
+        const y = -1.6 + t * 3.15;
+        const r = d.radius + Math.sin(t * Math.PI * 2) * 0.08;
+        d.mesh.position.set(Math.cos(angle) * r, y, Math.sin(angle) * r);
+        const fade = Math.sin(t * Math.PI);
+        d.mesh.scale.setScalar(d.scale * (0.3 + 0.85 * fade));
+      }
+
       renderer.render(scene, camera);
     };
 
@@ -575,6 +667,10 @@ export function PureCapBottle3D({
       powderBump.dispose();
       brushedTex.dispose();
       labelTex.dispose();
+      ribbon1.geometry.dispose();
+      ribbon2.geometry.dispose();
+      dropletGeo.dispose();
+      waterMat.dispose();
       envTex.dispose();
       pmrem.dispose();
       renderer.dispose();
