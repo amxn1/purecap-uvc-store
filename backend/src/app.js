@@ -8,7 +8,7 @@ import { analyticsHandlers } from "./analytics.js";
 import { catalogHandlers } from "./catalog.js";
 import { getConfig } from "./config.js";
 import { customerCommerce } from "./customer.js";
-import { ApiError, handleError, objectId, paymentsDisabled, requestId, send, slug, unavailable } from "./http.js";
+import { ApiError, handleError, objectId, paymentsDisabled, productIdParam, requestId, requestLogger, send, slug, unavailable } from "./http.js";
 import { orderHandlers } from "./orders.js";
 import { createPgProduct, deletePgProduct, listPgProducts, updatePgProduct } from "./pg-products.js";
 
@@ -64,10 +64,12 @@ function adminRouter(config) {
     return send(res, await createPgProduct(config.databaseUrl, req.body), { status: 201 });
   });
   router.patch("/products/:id", permit("catalog:write"), async (req, res) => {
-    return send(res, await updatePgProduct(config.databaseUrl, req.params.id, req.body));
+    const id = productIdParam.parse(req.params.id);
+    return send(res, await updatePgProduct(config.databaseUrl, id, req.body));
   });
   router.delete("/products/:id", permit("catalog:write"), async (req, res) => {
-    return send(res, await deletePgProduct(config.databaseUrl, req.params.id));
+    const id = productIdParam.parse(req.params.id);
+    return send(res, await deletePgProduct(config.databaseUrl, id));
   });
   for (const [method, path, permission] of staffPlaceholders) {
     router[method](path, permit(permission), validatePathParams, unavailable);
@@ -87,7 +89,7 @@ export function createApp(config = getConfig()) {
   const app = express();
   app.disable("x-powered-by");
   if (config.trustProxyHops) app.set("trust proxy", config.trustProxyHops);
-  app.use(requestId, helmet(), cors({
+  app.use(requestId, requestLogger, helmet(), cors({
     origin: config.frontendOrigin,
     credentials: true
   }), express.json({ limit: "64kb" }), cookieParser());
@@ -97,6 +99,11 @@ export function createApp(config = getConfig()) {
   const orders = orderHandlers(config);
   const customer = requireRole(config, "customer");
   router.get("/health", (_req, res) => send(res, { status: "ok" }));
+  router.get("/health/ready", (_req, res) => send(res, {
+    status: "ok",
+    uptimeSeconds: Math.floor(process.uptime()),
+    catalogMode: config.databaseUrl ? "postgresql" : config.mongoUri ? "mongodb" : config.allowDemoCatalog ? "demo" : "unavailable"
+  }));
   router.get("/products", catalog.products);
   router.get("/products/:slug", catalog.product);
   router.get("/products/:slug/reviews", catalog.reviews);

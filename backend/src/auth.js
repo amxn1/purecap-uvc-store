@@ -347,7 +347,7 @@ export function staffAuth(config) {
         throw authError("Email or password is incorrect.");
       }
       const user = localDevAdmin(config);
-      const sessionId = randomUUID();
+      const sessionId = new mongoose.Types.ObjectId();
       const expiresAt = new Date(Date.now() + refreshMs);
       const refresh = refreshToken(config, user._id, "staff", sessionId, expiresAt);
       return sessionResponse(config, res, user, "staff", { _id: sessionId, expiresAt }, refresh);

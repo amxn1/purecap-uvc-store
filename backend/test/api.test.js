@@ -77,7 +77,44 @@ test("protected APIs enforce sign-in and cookie actions reject foreign origins",
 test("production without a database keeps liveness available and omits demo content", async (context) => {
   const request = await testApi(context, { NODE_ENV: "production", AUTH_DELIVERY: "console" });
   assert.equal((await request("/health")).status, 200);
+  const ready = await (await request("/health/ready")).json();
+  assert.equal(ready.data.catalogMode, "unavailable");
   const response = await request("/products");
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error.code, "CATALOG_UNAVAILABLE");
+});
+
+test("admin product routes enforce staff auth and validate local-PG dev login", async (context) => {
+  const secret = "0123456789abcdef0123456789abcdef";
+  const request = await testApi(context, {
+    DATABASE_URL: "postgresql://postgres:test@localhost:5432/purecap",
+    JWT_ACCESS_SECRET: `${secret}a`,
+    JWT_REFRESH_SECRET: `${secret}b`,
+    AUTH_CHALLENGE_SECRET: `${secret}c`,
+  });
+
+  const unauth = await request("/admin/products");
+  assert.equal(unauth.status, 401);
+
+  const badLogin = await request("/admin/auth/login", jsonPost({
+    email: "admin@purecap.local",
+    password: "WrongPassword123!"
+  }));
+  assert.equal(badLogin.status, 401);
+
+  const goodLogin = await request("/admin/auth/login", jsonPost({
+    email: "admin@purecap.local",
+    password: "PureCapAdmin123!"
+  }));
+  assert.equal(goodLogin.status, 200);
+  const { data } = await goodLogin.json();
+  assert.equal(data.user.role, "super_admin");
+  assert.ok(data.accessToken);
+
+  const badId = await request("/admin/products/bad!id", {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${data.accessToken}` }
+  });
+  assert.equal(badId.status, 400);
+  assert.equal((await badId.json()).error.code, "INVALID_INPUT");
 });

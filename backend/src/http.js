@@ -15,6 +15,22 @@ export function requestId(req, res, next) {
   next();
 }
 
+export function requestLogger(req, res, next) {
+  const start = Date.now();
+  res.on("finish", () => {
+    if (process.env.NODE_TEST_CONTEXT) return;
+    console.info(JSON.stringify({
+      level: res.statusCode >= 500 ? "error" : "info",
+      requestId: req.requestId,
+      method: req.method,
+      path: req.originalUrl,
+      status: res.statusCode,
+      durationMs: Date.now() - start
+    }));
+  });
+  next();
+}
+
 export function send(res, data, { status = 200, meta } = {}) {
   return res.status(status).json(meta ? { data, meta } : { data });
 }
@@ -63,4 +79,5 @@ export function handleError(error, req, res, next) {
 }
 
 export const objectId = z.string().regex(/^[a-fA-F0-9]{24}$/);
+export const productIdParam = z.string().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/);
 export const slug = z.string().min(1).max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
