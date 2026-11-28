@@ -1,0 +1,559 @@
+.workspace-icon {
+  display: inline-grid;
+  width: 48px;
+  height: 48px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid #d2dfce;
+  border-radius: 14px;
+  color: #254834;
+  background: #e6eee0;
+}
+
+.security-form {
+  padding: clamp(28px, 5vw, 48px);
+  border: 1px solid #e0e4d8;
+  border-radius: 26px;
+  background: #fffef9;
+  box-shadow: 0 14px 36px #1934280e;
+}
+
+.security-form h1 {
+  margin: 16px 0 8px;
+  color: #193428;
+  font-size: clamp(37px, 4.5vw, 55px);
+  line-height: 1.04;
+}
+
+.security-form-intro > p {
+  line-height: 1.55;
+}
+
+.security-form .stack-form {
+  gap: 16px;
+  margin-block: 24px 16px;
+}
+
+.security-form .stack-form label {
+  gap: 6px;
+  color: #263a2b;
+}
+
+.security-form input {
+  width: 100%;
+  min-height: 48px;
+  padding-inline: 14px;
+  border: 1px solid #d8dfd4;
+  border-radius: 12px;
+  background: #f9faf4;
+  font-size: 16px;
+}
+
+.security-form .stack-form > .button {
+  width: 100%;
+  min-height: 49px;
+  margin-top: 2px;
+  border-radius: 14px;
+}
+
+.security-form .stack-form input[name="otp"] {
+  letter-spacing: .24em;
+}
+
+.security-form .form-status:not(:empty) {
+  border-left: 3px solid #7e9b79;
+  padding: 8px 11px;
+  background: #eff3e9;
+}
+
+.security-form-links {
+  justify-content: space-between;
+  margin-top: 19px;
+  padding-top: 15px;
+  border-top: 1px solid #e2e7dc;
+}
+
+.security-form-back {
+  margin-top: 5px;
+}
+
+.staff-entry,
+.staff-gate {
+  padding: clamp(18px, 4vw, 56px);
+  background: radial-gradient(ellipse at 10% 0%, #dfe9dc, transparent 65%), #f6f5ec;
+}
+
+.staff-entry-grid {
+  display: grid;
+  width: min(1020px, 100%);
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1fr);
+  overflow: hidden;
+  border: 1px solid #dce4d8;
+  border-radius: 29px;
+  background: #fffef9;
+  box-shadow: 0 25px 70px #19342814;
+}
+
+.staff-entry-media {
+  position: relative;
+  min-height: 520px;
+  background: #e5dac3;
+}
+
+.staff-entry-media .staff-entry-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  aspect-ratio: auto;
+}
+
+.staff-entry-photo img {
+  object-position: 64% center;
+}
+
+.staff-entry-panel {
+  width: 100%;
+  min-width: 0;
+  align-self: center;
+  padding: clamp(28px, 4vw, 59px);
+}
+
+.staff-entry-panel .wordmark {
+  margin-bottom: 33px;
+}
+
+.staff-entry-panel .security-form {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.staff-entry-panel .admin-back {
+  min-height: 44px;
+  margin-top: 1px;
+}
+
+.staff-gate .security-form {
+  max-width: 450px;
+}
+
+.customer-account .account-sign-in {
+  width: min(620px, 100%);
+  min-height: 345px;
+  padding: clamp(25px, 5vw, 48px);
+  margin-inline: auto;
+  border: 1px solid #dce3d6;
+  border-radius: 26px;
+  background: radial-gradient(ellipse at 90% 0%, #e8f0e5, transparent 62%), #fffef9;
+  box-shadow: 0 12px 30px #1934280e;
+}
+
+.account-sign-in h1 {
+  margin-top: 8px;
+  color: #193428;
+  font-size: clamp(40px, 6vw, 62px);
+}
+
+.customer-account .account-intro {
+  display: flex;
+  gap: clamp(12px, 3vw, 22px);
+  align-items: center;
+  padding: clamp(20px, 4vw, 42px);
+  border: 1px solid #d9e5d5;
+  border-radius: 25px;
+  background: linear-gradient(112deg, #e2ebdf, #f0f3e7);
+}
+
+.account-intro .workspace-icon,
+.staff-intro .workspace-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 17px;
+  background: #fffef9;
+}
+
+.customer-account .account-intro h1 {
+  margin: 0 0 5px;
+  color: #193428;
+  font-size: clamp(36px, 5vw, 62px);
+}
+
+.customer-account .account-intro p {
+  display: flex;
+  gap: .65em;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+  color: #314436;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.customer-account .account-intro p span {
+  color: #536659;
+  font-weight: 400;
+}
+
+.customer-account .account-grid {
+  grid-template-columns: minmax(185px, 224px) minmax(0, 1fr);
+  align-items: start;
+}
+
+.customer-account .account-nav,
+.customer-account .account-content {
+  border: 1px solid #e0e4d8;
+  border-radius: 21px;
+  background: #fffef9;
+  box-shadow: 0 10px 26px #19342808;
+}
+
+.customer-account .account-nav {
+  padding: 11px;
+}
+
+.customer-account .account-nav a,
+.customer-account .account-nav button {
+  min-height: 45px;
+  border-radius: 11px;
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.customer-account .account-nav button {
+  margin-top: 4px;
+}
+
+.customer-account .account-content {
+  min-height: 245px;
+  min-width: 0;
+  padding: clamp(18px, 3vw, 32px);
+}
+
+.account-content-heading {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.account-content-heading .workspace-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+}
+
+.account-content-heading h2 {
+  margin: 0;
+  color: #193428;
+}
+
+.account-order-back {
+  margin-bottom: 12px;
+}
+
+.account-records li {
+  display: flex;
+  gap: 10px 18px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.account-records li p {
+  font-size: 14px;
+}
+
+.account-records .bare {
+  min-height: 40px;
+}
+
+.account-address-form > summary {
+  display: flex;
+  width: fit-content;
+  min-height: 43px;
+  gap: 6px;
+  align-items: center;
+  margin-top: 13px;
+  padding: 8px 13px;
+  border: 1px solid #c7d6c4;
+  border-radius: 10px;
+  color: #193428;
+  background: #f5f8f1;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.account-address-form > summary::-webkit-details-marker {
+  display: none;
+}
+
+.account-address-form[open] > summary svg {
+  transform: rotate(45deg);
+}
+
+.account-address-form .stack-form {
+  max-width: 460px;
+  margin-top: 16px;
+}
+
+.staff-workspace.admin-layout {
+  grid-template-columns: 235px minmax(0, 1fr);
+  background: #f5f5ed;
+}
+
+.staff-workspace .admin-sidebar {
+  padding: 27px 15px 20px;
+  background: linear-gradient(152deg, #214536, #193428 64%);
+}
+
+.staff-workspace .admin-sidebar > .wordmark {
+  margin: 0 10px 22px;
+}
+
+.staff-identity {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin: 0 1px 15px;
+  padding: 11px;
+  border: 1px solid #ffffff22;
+  border-radius: 15px;
+  background: #ffffff0b;
+}
+
+.staff-identity .workspace-icon {
+  width: 36px;
+  height: 36px;
+  border-color: #ffffff24;
+  border-radius: 10px;
+  color: #eff6e9;
+  background: #ffffff14;
+}
+
+.staff-identity strong {
+  display: block;
+  color: #fffdf2;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.staff-workspace .staff-identity p {
+  padding: 0;
+  color: #c5d5c5;
+  font-size: 12px;
+  text-transform: capitalize;
+}
+
+.staff-workspace .admin-sidebar .list-nav {
+  gap: 5px;
+  margin-top: 0;
+}
+
+.staff-workspace .admin-sidebar .list-nav :is(a, button) {
+  min-height: 42px;
+  gap: 9px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.staff-workspace .admin-sidebar .list-nav [aria-current="page"] {
+  color: #1a3428;
+  background: #e0eddd;
+  font-weight: 700;
+}
+
+.staff-workspace .admin-sidebar :focus-visible {
+  outline-color: #c7e0bc;
+}
+
+.staff-workspace .admin-sidebar .staff-tools {
+  margin-top: 17px;
+  padding-top: 11px;
+  border-top: 1px solid #ffffff22;
+}
+
+.staff-workspace .staff-intro {
+  display: flex;
+  gap: clamp(12px, 2vw, 18px);
+  align-items: center;
+  margin-bottom: 22px;
+  padding: clamp(18px, 3vw, 30px);
+  border: 1px solid #d8e3d4;
+  border-radius: 22px;
+  background: linear-gradient(105deg, #e3ede0, #f0f2e4);
+}
+
+.staff-workspace .staff-intro h1 {
+  margin: 0 0 4px;
+  color: #193428;
+  font-size: clamp(34px, 4vw, 56px);
+}
+
+.staff-workspace .staff-intro p {
+  font-size: 14px;
+}
+
+.staff-workspace .admin-kpis {
+  gap: clamp(8px, 1.5vw, 17px);
+  margin-bottom: 19px;
+}
+
+.staff-workspace .kpi {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: clamp(13px, 2vw, 21px);
+  border: 1px solid #dfe5d9;
+  border-radius: 18px;
+  background: #fffef9;
+  box-shadow: 0 9px 20px #1934280a;
+}
+
+.staff-workspace .kpi strong {
+  margin-top: 5px;
+  font-size: clamp(23px, 3vw, 34px);
+  line-height: 1.1;
+}
+
+.staff-workspace .kpi div span {
+  color: #4c5f51;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.staff-workspace .kpi .workspace-icon {
+  display: inline-grid;
+  width: 37px;
+  height: 37px;
+  border-radius: 10px;
+}
+
+.staff-workspace .admin-main > .panel,
+.staff-workspace .admin-main .two-columns > .panel,
+.staff-workspace .admin-filter {
+  border-color: #dfe5d9;
+  border-radius: 18px;
+  background: #fffef9;
+  box-shadow: 0 9px 22px #1934280a;
+}
+
+.staff-workspace .admin-filter {
+  gap: 13px;
+}
+
+.staff-workspace .admin-filter label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.staff-workspace .admin-filter select {
+  text-transform: capitalize;
+}
+
+.staff-workspace .spec-list dt {
+  text-transform: capitalize;
+}
+
+.staff-workspace .revenue-chart meter {
+  accent-color: #427658;
+}
+
+.customer-account .admin-table th,
+.staff-workspace .admin-table th {
+  color: #365341;
+  background: #f0f4eb;
+}
+
+.customer-account .admin-table tbody tr:hover,
+.staff-workspace .admin-table tbody tr:hover {
+  background: #f8faf4;
+}
+
+@media (max-width: 900px) {
+  .staff-workspace .kpi .workspace-icon {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .staff-entry-grid,
+  .staff-workspace.admin-layout,
+  .customer-account .account-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .staff-entry-media {
+    display: none;
+  }
+
+  .staff-entry-panel .wordmark {
+    margin-bottom: 26px;
+  }
+
+  .customer-account .account-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 8px;
+  }
+
+  .customer-account .account-nav button {
+    margin: 0;
+  }
+
+  .customer-account .account-intro,
+  .staff-workspace .staff-intro {
+    align-items: flex-start;
+  }
+
+  .account-intro .workspace-icon,
+  .staff-intro .workspace-icon {
+    width: 45px;
+    height: 45px;
+    border-radius: 13px;
+  }
+
+  .staff-workspace .admin-sidebar {
+    padding: 17px 15px;
+  }
+
+  .staff-workspace .admin-sidebar > .wordmark {
+    margin: 0 0 13px;
+  }
+
+  .staff-workspace .admin-sidebar .list-nav {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 4px;
+    margin-inline: -4px;
+  }
+
+  .staff-workspace .admin-sidebar .list-nav :is(a, button) {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 420px) {
+  .security-form-links {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .account-records li {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .staff-workspace .kpi .workspace-icon {
+    display: inline-grid;
+  }
+}

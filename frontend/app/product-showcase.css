@@ -1,0 +1,248 @@
+.commerce-product .breadcrumbs {
+  margin-bottom: 24px;
+}
+
+.commerce-product-buy {
+  display: grid;
+  grid-template-columns: minmax(200px, .75fr) minmax(0, 1.45fr) minmax(236px, .84fr);
+  gap: clamp(18px, 2vw, 34px);
+  align-items: center;
+}
+
+.commerce-product-buy .detail-heading {
+  min-width: 0;
+}
+
+.commerce-product-buy .detail-edition {
+  color: #3c5b43;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.commerce-product-buy .detail-heading h1 {
+  font-size: clamp(45px, 5.5vw, 76px);
+  line-height: .97;
+  margin: 12px 0 16px;
+}
+
+.commerce-product-buy .detail-description {
+  max-width: 37ch;
+  font-size: 15px;
+}
+
+.commerce-product-buy .detail-gallery {
+  min-width: 0;
+  align-self: start;
+}
+
+.commerce-product-buy .detail-image-frame {
+  position: relative;
+}
+
+.commerce-product-buy .detail-visual {
+  aspect-ratio: 1;
+  border-radius: 24px;
+  box-shadow: var(--shadow-md);
+  border: 1px solid #e4e4d8;
+  animation: detail-reveal .24s ease-out;
+}
+
+.commerce-product-buy .detail-visual img {
+  object-position: 57% center;
+}
+
+.commerce-product-buy .detail-enlarge {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  background: #fffdf8;
+  border: 1px solid #e8e2d8;
+  width: 42px;
+  height: 42px;
+}
+
+.commerce-product-buy .thumbnail-list {
+  gap: 9px;
+  margin-top: 12px;
+}
+
+.commerce-product-buy .thumbnail-list button {
+  width: 76px;
+  border-radius: 10px;
+}
+
+.commerce-product-buy .thumbnail-list button[aria-pressed="true"] {
+  border-color: #335a3e;
+  box-shadow: inset 0 0 0 1px #335a3e;
+}
+
+.commerce-product-buy .detail-purchase {
+  align-self: center;
+  align-items: stretch;
+  gap: 16px;
+  padding: clamp(18px, 2.2vw, 28px);
+  border: 1px solid #dde3d6;
+  border-radius: 22px;
+  background: #fffdf8;
+  box-shadow: var(--shadow-md);
+}
+
+.commerce-product-buy .detail-price {
+  display: grid;
+  gap: 1px;
+}
+
+.commerce-product-buy .detail-price strong {
+  font-size: 32px;
+  line-height: 1.2;
+}
+
+.commerce-product-buy .detail-price span {
+  margin: 0;
+}
+
+.commerce-product-buy .variant {
+  width: fit-content;
+  border-radius: 11px;
+}
+
+.commerce-product-buy .variant small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.commerce-product-buy .variant.selected {
+  background: #e9efe3;
+}
+
+.commerce-product-buy .product-actions {
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.commerce-product-buy .product-actions .button {
+  flex: 1;
+  min-height: 46px;
+  padding-inline: 9px;
+  border-radius: 100px;
+}
+
+.commerce-product-buy .purchase-status:empty {
+  display: none;
+}
+
+.commerce-product-buy .notice {
+  font-size: 12px;
+  align-items: flex-start;
+}
+
+.commerce-product .detail-sections {
+  margin-top: 36px;
+}
+
+.commerce-detail-panel h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.commerce-detail-panel h2 svg {
+  color: #355741;
+}
+
+.detail-dialog {
+  width: min(760px, calc(100vw - 30px));
+  max-height: calc(100dvh - 24px);
+  padding: 15px;
+  border: 1px solid #dfdfd3;
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.detail-dialog::backdrop {
+  background: #11271ed9;
+}
+
+.detail-dialog-top,
+.detail-dialog-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.detail-dialog-top {
+  padding-bottom: 9px;
+}
+
+.detail-dialog-top h2 {
+  font-size: 19px;
+}
+
+.detail-dialog .product-visual {
+  max-height: calc(100dvh - 155px);
+  min-height: 140px;
+}
+
+.detail-dialog .product-visual img {
+  object-fit: contain;
+}
+
+.detail-dialog-controls {
+  justify-content: center;
+  margin-top: 7px;
+}
+
+@keyframes detail-reveal {
+  from {
+    opacity: .7;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 1080px) {
+  .commerce-product-buy {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr);
+  }
+
+  .commerce-product-buy .detail-heading {
+    grid-column: 1 / -1;
+  }
+
+  .commerce-product-buy .detail-description {
+    max-width: 60ch;
+  }
+}
+
+@media (max-width: 680px) {
+  .commerce-product-buy {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .commerce-product-buy .detail-heading h1 {
+    font-size: clamp(43px, 10vw, 60px);
+  }
+
+  .commerce-product-buy .detail-visual {
+    aspect-ratio: 5 / 4;
+  }
+
+  .commerce-product-buy .detail-purchase {
+    padding: 17px;
+  }
+
+  .commerce-product .detail-sections {
+    margin-top: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .commerce-product-buy .detail-visual {
+    animation: none;
+  }
+}

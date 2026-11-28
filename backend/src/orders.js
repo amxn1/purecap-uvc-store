@@ -1,0 +1,161 @@
+import mongoose from "mongoose";
+import { z } from "zod";
+import { ApiError, send } from "./http.js";
+import { Inventory, Order, Shipment } from "./models/index.js";
+
+const pagination = {
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20)
+};
+const fulfillmentStates = ["pending", "processing", "shipped", "delivered", "cancelled", "on_hold"];
+const paymentStates = ["unpaid", "pending", "paid", "failed", "partially_refunded", "refunded"];
+const optionalNote = z.string().trim().max(500).optional();
+const shipmentInput = z.object({
+  carrier: z.string().trim().min(1).max(100),
+  trackingId: z.string().trim().min(1).max(160),
+  trackingUrl: z.string().trim().max(2048).url().refine((value) => value.startsWith("https://"),
+    "Use an HTTPS tracking URL.").optional(),
+  note: optionalNote
+}).strict();
+
+function fixtureMode(config) {
+  if (config.production) {
+    throw new ApiError(501, "SHIPPING_UNAVAILABLE", "Shipment changes are unavailable for live orders.");
+  }
+}
+
+function orderMissing() {
+  return new ApiError(404, "ORDER_NOT_FOUND", "Order not found.");
+}
+
+function fixtureOrder(order) {
+  if (!order) throw orderMissing();
+  if (!order.isDevelopmentFixture) {
+    throw new ApiError(501, "SHIPPING_UNAVAILABLE", "Only development fixture orders can be updated.");
+  }
+  return order;
+}
+
+function conflict(message) {
+  return new ApiError(409, "INVALID_ORDER_STATE", message);
+}
+
+function shipmentView(shipment) {
+  const { _id, orderId, carrier, trackingId, trackingUrl, status, shippedAt, deliveredAt, events } = shipment;
+  return { id: String(_id), orderId: String(orderId), carrier, trackingId, trackingUrl, status, shippedAt, deliveredAt,
+    events: events.map(({ status: eventStatus, at }) => ({ status: eventStatus, at })) };
+}
+
+function orderView(order, { shipments, staff = false } = {}) {
+  const { _id, reference, items, currency, subtotalPaise, shippingPaise, discountPaise, totalPaise,
+    paymentStatus, fulfillmentStatus, createdAt, isDevelopmentFixture, shippingAddress, guestEmail, statusHistory } = order;
+  return {
+    id: String(_id), reference, items, currency, subtotalPaise, shippingPaise, discountPaise, totalPaise,
+    paymentStatus, fulfillmentStatus, createdAt, isDevelopmentFixture,
+    ...(staff ? { shippingAddress, guestEmail } : {}),
+    ...(shipments ? { shipments: shipments.map(shipmentView),
+      timeline: statusHistory.map(({ status, at }) => ({ status, at })) } : {})
+  };
+}
+
+async function pagedOrders(filter, { page, limit }, staff, res) {
+  const [orders, total] = await Promise.all([
+    Order.find(filter).sort({ createdAt: -1, _id: 1 }).skip((page - 1) * limit).limit(limit).lean(),
+    Order.countDocuments(filter)
+  ]);
+  return send(res, orders.map((order) => orderView(order, { staff })), { meta: { page, limit, total } });
+}
+
+async function orderDetails(filter, staff, res) {
+  const order = await Order.findOne(filter).lean();
+  if (!order) throw orderMissing();
+  const shipments = await Shipment.find({ orderId: order._id }).sort({ createdAt: -1, _id: 1 }).lean();
+  return send(res, orderView(order, { shipments, staff }));
+}
+
+export function orderHandlers(config) {
+  return {
+    customerOrders(req, res) {
+      return pagedOrders({ userId: req.user._id, isDevelopmentFixture: false },
+        z.object(pagination).strict().parse(req.query), false, res);
+    },
+    customerOrder(req, res) {
+      return orderDetails({ _id: req.params.id, userId: req.user._id, isDevelopmentFixture: false }, false, res);
+    },
+    adminOrders(req, res) {
+      const { page, limit, reference, fulfillmentStatus, paymentStatus } = z.object({
+        ...pagination,
+        reference: z.string().trim().min(1).max(80).optional(),
+        fulfillmentStatus: z.enum(fulfillmentStates).optional(),
+        paymentStatus: z.enum(paymentStates).optional()
+      }).strict().parse(req.query);
+      const filter = {};
+      if (reference) filter.reference = reference;
+      if (fulfillmentStatus) filter.fulfillmentStatus = fulfillmentStatus;
+      if (paymentStatus) filter.paymentStatus = paymentStatus;
+      if (config.production) filter.isDevelopmentFixture = false;
+      return pagedOrders(filter, { page, limit }, true, res);
+    },
+    adminOrder(req, res) {
+      const filter = { _id: req.params.id };
+      if (config.production) filter.isDevelopmentFixture = false;
+      return orderDetails(filter, true, res);
+    },
+    async processing(req, res) {
+      fixtureMode(config);
+      const { status, note } = z.object({ status: z.literal("processing"), note: optionalNote }).strict().parse(req.body);
+      const filter = { _id: req.params.id };
+      fixtureOrder(await Order.findOne(filter));
+      const order = await Order.findOneAndUpdate({ ...filter, fulfillmentStatus: "pending", isDevelopmentFixture: true },
+        { $set: { fulfillmentStatus: status }, $push: { statusHistory: { status, note, actorId: req.user._id } } },
+        { new: true, runValidators: true });
+      if (!order) throw conflict("Only pending fixture orders can move to processing.");
+      return send(res, orderView(order, { staff: true }));
+    },
+    async ship(req, res) {
+      fixtureMode(config);
+      const { note, ...tracking } = shipmentInput.parse(req.body);
+      const shipment = await mongoose.connection.transaction(async (session) => {
+        const order = fixtureOrder(await Order.findById(req.params.id).session(session));
+        if (order.fulfillmentStatus !== "processing") throw conflict("The fixture order must be processing.");
+        const inventoryIds = order.allocations.map((allocation) => String(allocation.inventoryId));
+        const availableLots = await Inventory.countDocuments({ _id: { $in: inventoryIds }, status: "available" }).session(session);
+        if (availableLots !== new Set(inventoryIds).size) throw conflict("An allocated batch is held or missing.");
+        const at = new Date();
+        const actorId = req.user._id;
+        const event = { status: "shipped", at, note, actorId };
+        order.fulfillmentStatus = "shipped";
+        order.statusHistory.push(event);
+        await order.save({ session });
+        const [created] = await Shipment.create([{ ...tracking, orderId: order._id, status: "shipped", shippedAt: at,
+          events: [event], lines: order.allocations.map(({ lineId, inventoryId, quantity }) =>
+            ({ lineId, inventoryId, quantity })) }], { session });
+        return created;
+      });
+      return send(res, shipmentView(shipment), { status: 201 });
+    },
+    async deliver(req, res) {
+      fixtureMode(config);
+      const { note } = z.object({ status: z.literal("delivered"), note: optionalNote }).strict().parse(req.body);
+      const shipment = await mongoose.connection.transaction(async (session) => {
+        const tracking = await Shipment.findById(req.params.id).session(session);
+        if (!tracking) throw new ApiError(404, "SHIPMENT_NOT_FOUND", "Shipment not found.");
+        const order = fixtureOrder(await Order.findById(tracking.orderId).session(session));
+        if (tracking.status !== "shipped" || order.fulfillmentStatus !== "shipped") {
+          throw conflict("Only shipped fixture orders can be delivered.");
+        }
+        const at = new Date();
+        const event = { status: "delivered", at, note, actorId: req.user._id };
+        tracking.status = "delivered";
+        tracking.deliveredAt = at;
+        tracking.events.push(event);
+        order.fulfillmentStatus = "delivered";
+        order.statusHistory.push(event);
+        await tracking.save({ session });
+        await order.save({ session });
+        return tracking;
+      });
+      return send(res, shipmentView(shipment));
+    }
+  };
+}

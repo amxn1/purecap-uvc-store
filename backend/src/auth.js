@@ -1,0 +1,345 @@
+import { createHash, createHmac, randomBytes, randomInt, randomUUID } from "node:crypto";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import mongoose from "mongoose";
+import { Router } from "express";
+import { rateLimit } from "express-rate-limit";
+import { z } from "zod";
+import { authConfigured } from "./config.js";
+import { ApiError, objectId, rateLimitHandler, send } from "./http.js";
+import { AuthChallenge, RefreshSession, User } from "./models/index.js";
+
+const issuer = "uv-c-store-api";
+const otpSeconds = 600;
+const resetSeconds = 900;
+const refreshMs = 7 * 24 * 60 * 60 * 1000;
+const maximumAttempts = 5;
+const passwordCost = 12;
+const dummyHash = bcrypt.hash(randomBytes(32).toString("hex"), passwordCost);
+const email = z.string().trim().toLowerCase().email().max(254);
+const password = z.string().min(12).max(72)
+  .refine((value) => Buffer.byteLength(value, "utf8") <= 72, "Use at most 72 password bytes.");
+const credentials = z.object({ email, password }).strict();
+const signup = credentials.extend({ name: z.string().trim().min(1).max(100) });
+const otpSchema = z.object({ challengeId: objectId, otp: z.string().regex(/^\d{6}$/) }).strict();
+const resendSchema = z.object({ challengeId: objectId }).strict();
+const resetSchema = z.object({ challengeId: objectId, token: z.string().regex(/^[a-f0-9]{64}$/), password }).strict();
+const profileSchema = z.object({ name: z.string().trim().min(1).max(100) }).strict();
+
+export function authLimiter() {
+  return rateLimit({ windowMs: 15 * 60 * 1000, limit: 35, standardHeaders: "draft-7",
+    legacyHeaders: false, handler: rateLimitHandler });
+}
+
+function authError(message = "Sign in to continue.") {
+  return new ApiError(401, "AUTH_REQUIRED", message);
+}
+
+function assertAuthReady(config) {
+  if (!authConfigured(config) || mongoose.connection.readyState !== 1) {
+    throw new ApiError(503, "AUTH_UNAVAILABLE", "Authentication is unavailable.");
+  }
+}
+
+function assertDeliveryReady(config) {
+  if (!config.consoleAuthDelivery) {
+    throw new ApiError(503, "AUTH_DELIVERY_UNAVAILABLE", "Email verification is unavailable.");
+  }
+}
+
+export function requireOrigin(config) {
+  return function checkOrigin(req, _res, next) {
+    if (req.get("Origin") && req.get("Origin") !== config.frontendOrigin) {
+      return next(new ApiError(403, "ORIGIN_NOT_ALLOWED", "Request origin is not allowed."));
+    }
+    next();
+  };
+}
+
+function sendCode(config, challenge, secret) {
+  assertDeliveryReady(config);
+  console.info("Development authentication code", {
+    purpose: challenge.purpose, challengeId: String(challenge.id), code: secret
+  });
+}
+
+function challengeHash(config, id, secret) {
+  return createHmac("sha256", config.challengeSecret).update(`${id}:${secret}`).digest("hex");
+}
+
+function tokenHash(token) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function accountView(user) {
+  return { id: String(user._id), email: user.email, name: user.name, role: user.role,
+    permissions: user.permissions || [] };
+}
+
+function readToken(token, config, audience, type) {
+  if (!token) throw authError();
+  try {
+    const secret = type === "access" ? config.accessSecret : config.refreshSecret;
+    const payload = jwt.verify(token, secret, { algorithms: ["HS256"], audience, issuer });
+    if (payload.type !== type || !objectId.safeParse(payload.sub).success ||
+        !objectId.safeParse(payload.sid).success) {
+      throw authError();
+    }
+    return payload;
+  } catch {
+    throw authError();
+  }
+}
+
+function accessToken(config, user, audience, sessionId) {
+  return jwt.sign({ sid: String(sessionId), type: "access", role: user.role }, config.accessSecret, {
+    algorithm: "HS256", issuer, audience, subject: String(user._id), expiresIn: "15m"
+  });
+}
+
+function refreshToken(config, userId, audience, sessionId, expiresAt) {
+  return jwt.sign({ sid: String(sessionId), type: "refresh", exp: Math.floor(expiresAt.getTime() / 1000) },
+    config.refreshSecret, {
+      algorithm: "HS256", issuer, audience, subject: String(userId), jwtid: randomUUID()
+    });
+}
+
+function refreshCookie(config, audience) {
+  return { name: audience === "staff" ? "staff_refresh" : "customer_refresh", options: {
+    httpOnly: true,
+    secure: config.production,
+    sameSite: "lax",
+    path: audience === "staff" ? "/api/admin/auth" : "/api/auth"
+  } };
+}
+
+function sessionResponse(config, res, user, audience, session, refresh) {
+  const cookie = refreshCookie(config, audience);
+  res.cookie(cookie.name, refresh, { ...cookie.options, expires: session.expiresAt });
+  return send(res, { accessToken: accessToken(config, user, audience, session._id), user: accountView(user) });
+}
+
+async function startSession(config, res, user, audience) {
+  const sessionId = new mongoose.Types.ObjectId();
+  const expiresAt = new Date(Date.now() + refreshMs);
+  const refresh = refreshToken(config, user._id, audience, sessionId, expiresAt);
+  const session = await RefreshSession.create({ _id: sessionId, userId: user._id, audience,
+    tokenHash: tokenHash(refresh), familyId: randomUUID(), expiresAt });
+  return sessionResponse(config, res, user, audience, session, refresh);
+}
+
+function activeSession(payload, audience) {
+  return { _id: payload.sid, userId: payload.sub, audience, revokedAt: null, expiresAt: { $gt: new Date() } };
+}
+
+async function activeUser(id, audience) {
+  const user = await User.findOne({ _id: id, accountType: audience, blockedAt: null, verifiedAt: { $ne: null } });
+  if (!user || (audience === "staff" && !["staff", "super_admin"].includes(user.role))) throw authError();
+  return user;
+}
+
+export function requireRole(config, audience) {
+  return async function authenticate(req, _res, next) {
+    const token = /^Bearer (\S+)$/i.exec(req.get("Authorization") || "")?.[1];
+    if (!token) throw authError();
+    assertAuthReady(config);
+    const payload = readToken(token, config, audience, "access");
+    const [session, user] = await Promise.all([
+      RefreshSession.exists(activeSession(payload, audience)),
+      activeUser(payload.sub, audience)
+    ]);
+    if (!session) throw authError();
+    req.user = user;
+    next();
+  };
+}
+
+export function permit(permission) {
+  return function checkPermission(req, _res, next) {
+    if (req.user.role !== "super_admin" && !req.user.permissions.includes(permission)) {
+      return next(new ApiError(403, "FORBIDDEN", "You do not have permission for this action."));
+    }
+    next();
+  };
+}
+
+function refreshHandlers(router, config, audience) {
+  const cookie = refreshCookie(config, audience);
+  router.post("/refresh", requireOrigin(config), authLimiter(), async (req, res) => {
+    assertAuthReady(config);
+    const suppliedToken = req.cookies[cookie.name];
+    const payload = readToken(suppliedToken, config, audience, "refresh");
+    const user = await activeUser(payload.sub, audience);
+    const query = activeSession(payload, audience);
+    const expiresAt = new Date(payload.exp * 1000);
+    const nextToken = refreshToken(config, user._id, audience, payload.sid, expiresAt);
+    const session = await RefreshSession.findOneAndUpdate({ ...query, tokenHash: tokenHash(suppliedToken) },
+      { $set: { tokenHash: tokenHash(nextToken) } }, { new: true });
+    if (!session) {
+      await RefreshSession.updateOne(query, { $set: { revokedAt: new Date() } });
+      res.clearCookie(cookie.name, cookie.options);
+      throw authError("Your session expired. Sign in again.");
+    }
+    return sessionResponse(config, res, user, audience, session, nextToken);
+  });
+  router.post("/logout", requireOrigin(config), async (req, res) => {
+    const token = req.cookies[cookie.name];
+    res.clearCookie(cookie.name, cookie.options);
+    if (!token) return res.sendStatus(204);
+    assertAuthReady(config);
+    let payload;
+    try {
+      payload = readToken(token, config, audience, "refresh");
+    } catch {
+      return res.sendStatus(204);
+    }
+    await RefreshSession.updateOne(activeSession(payload, audience), { $set: { revokedAt: new Date() } });
+    return res.sendStatus(204);
+  });
+}
+
+function makeChallenge(config, user, purpose) {
+  const expiresInSeconds = purpose === "reset-password" ? resetSeconds : otpSeconds;
+  const secret = purpose === "reset-password"
+    ? randomBytes(32).toString("hex")
+    : String(randomInt(0, 1_000_000)).padStart(6, "0");
+  const challenge = new AuthChallenge({ userId: user?._id, purpose,
+    expiresAt: new Date(Date.now() + expiresInSeconds * 1000) });
+  challenge.secretHash = challengeHash(config, challenge.id, secret);
+  return { challenge, secret, response: { challengeId: challenge.id, expiresInSeconds } };
+}
+
+async function deliver(config, created) {
+  await created.challenge.save();
+  if (created.challenge.userId) sendCode(config, created.challenge, created.secret);
+}
+
+async function consume(config, id, secret, purposes) {
+  const digest = challengeHash(config, id, secret);
+  const active = { _id: id, purpose: { $in: purposes }, attempts: { $lt: maximumAttempts },
+    consumedAt: null, expiresAt: { $gt: new Date() } };
+  const challenge = await AuthChallenge.findOneAndUpdate({ ...active, userId: { $ne: null }, secretHash: digest },
+    { $set: { consumedAt: new Date() } }, { new: true });
+  if (challenge) return challenge;
+  await AuthChallenge.updateOne({ ...active, secretHash: { $ne: digest } }, { $inc: { attempts: 1 } });
+  throw new ApiError(401, "INVALID_CHALLENGE", "The verification code is invalid or expired.");
+}
+
+async function authenticatePassword(input, audience) {
+  const user = await User.findOne({ email: input.email, accountType: audience }).select("+passwordHash");
+  const valid = await bcrypt.compare(input.password, user?.passwordHash || await dummyHash);
+  if (!valid || !user || user.blockedAt) throw authError("Email or password is incorrect.");
+  return user;
+}
+
+export function customerAuth(config) {
+  const router = Router();
+  router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+  const limit = authLimiter();
+  router.post("/signup", limit, async (req, res) => {
+    const input = signup.parse(req.body);
+    assertAuthReady(config);
+    assertDeliveryReady(config);
+    let user;
+    try {
+      user = await User.create({ email: input.email, name: input.name, accountType: "customer",
+        role: "customer", passwordHash: await bcrypt.hash(input.password, passwordCost) });
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+    }
+    const challenge = makeChallenge(config, user, "signup");
+    await deliver(config, challenge);
+    return send(res, challenge.response, { status: 202 });
+  });
+  router.post("/login", limit, async (req, res) => {
+    const input = credentials.parse(req.body);
+    assertAuthReady(config);
+    assertDeliveryReady(config);
+    const user = await authenticatePassword(input, "customer");
+    const challenge = makeChallenge(config, user, "login");
+    await deliver(config, challenge);
+    return send(res, challenge.response, { status: 202 });
+  });
+  router.post("/verify-otp", requireOrigin(config), limit, async (req, res) => {
+    const input = otpSchema.parse(req.body);
+    assertAuthReady(config);
+    const challenge = await consume(config, input.challengeId, input.otp, ["signup", "login"]);
+    const identity = { _id: challenge.userId, accountType: "customer", blockedAt: null };
+    await User.updateOne({ ...identity, verifiedAt: null }, { $set: { verifiedAt: new Date() } });
+    const user = await activeUser(challenge.userId, "customer");
+    return startSession(config, res, user, "customer");
+  });
+  router.post("/resend-otp", limit, async (req, res) => {
+    const { challengeId } = resendSchema.parse(req.body);
+    assertAuthReady(config);
+    assertDeliveryReady(config);
+    const now = new Date();
+    const original = await AuthChallenge.findOneAndUpdate({
+      _id: challengeId, purpose: { $in: ["signup", "login"] }, consumedAt: null,
+      expiresAt: { $gt: now }, createdAt: { $lte: new Date(now.getTime() - 30_000) }
+    }, { $set: { consumedAt: now } });
+    if (!original) {
+      throw new ApiError(409, "CHALLENGE_NOT_AVAILABLE", "Wait 30 seconds before requesting a new code. Restart sign-in if the code expired.");
+    }
+    const user = original.userId
+      ? await User.findOne({ _id: original.userId, accountType: "customer", blockedAt: null })
+      : null;
+    const challenge = makeChallenge(config, user, original.purpose);
+    await deliver(config, challenge);
+    return send(res, challenge.response, { status: 202 });
+  });
+  router.post("/forgot-password", limit, async (req, res) => {
+    const input = z.object({ email }).strict().parse(req.body);
+    assertAuthReady(config);
+    assertDeliveryReady(config);
+    const user = await User.findOne({ email: input.email, accountType: "customer", blockedAt: null });
+    const challenge = makeChallenge(config, user, "reset-password");
+    await deliver(config, challenge);
+    return send(res, { accepted: true }, { status: 202 });
+  });
+  router.post("/reset-password", limit, async (req, res) => {
+    const input = resetSchema.parse(req.body);
+    assertAuthReady(config);
+    const updatedHash = await bcrypt.hash(input.password, passwordCost);
+    const challenge = await consume(config, input.challengeId, input.token, ["reset-password"]);
+    const userId = challenge.userId;
+    const result = await User.updateOne({ _id: userId, accountType: "customer", blockedAt: null },
+      { $set: { passwordHash: updatedHash } });
+    if (!result.matchedCount) throw authError();
+    const now = new Date();
+    await Promise.all([
+      RefreshSession.updateMany({ userId, revokedAt: null }, { $set: { revokedAt: now } }),
+      AuthChallenge.updateMany({ userId, consumedAt: null }, { $set: { consumedAt: now } })
+    ]);
+    return res.sendStatus(204);
+  });
+  refreshHandlers(router, config, "customer");
+  return router;
+}
+
+export function staffAuth(config) {
+  const router = Router();
+  router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+  router.post("/login", requireOrigin(config), authLimiter(), async (req, res) => {
+    const input = credentials.parse(req.body);
+    assertAuthReady(config);
+    const candidate = await authenticatePassword(input, "staff");
+    const user = await activeUser(candidate._id, "staff");
+    return startSession(config, res, user, "staff");
+  });
+  refreshHandlers(router, config, "staff");
+  return router;
+}
+
+export function accountRouter(config) {
+  const router = Router();
+  router.use(requireRole(config, "customer"));
+  router.get("/", (req, res) => send(res, accountView(req.user)));
+  router.patch("/", async (req, res) => {
+    const { name } = profileSchema.parse(req.body);
+    req.user.name = name;
+    await req.user.save();
+    return send(res, accountView(req.user));
+  });
+  return router;
+}

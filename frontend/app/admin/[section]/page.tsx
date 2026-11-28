@@ -1,0 +1,12 @@
+import { notFound } from "next/navigation";
+import { AdminConsole, type AdminSection } from "@/components/admin-console";
+
+const sections = ["dashboard", "products", "inventory", "orders", "customers", "coupons", "reviews", "content", "shipping", "analytics", "staff"];
+
+export const metadata = { title: "Staff console", robots: { index: false, follow: false } };
+
+export default async function AdminSectionPage({ params }: { params: Promise<{ section: string }> }) {
+  const { section } = await params;
+  if (!sections.includes(section)) notFound();
+  return <AdminConsole section={section as AdminSection} />;
+}
