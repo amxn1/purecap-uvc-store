@@ -38,7 +38,7 @@ const SLIDES: BottleSlide[] = [
     backdrop: "#9BB89F",
     bottleColor: "#2d4c37",
     bottleFilter: "none",
-    bottleBox: { x: 460, y: 70, w: 520, h: 680 },
+    bottleBox: { x: 460, y: 45, w: 520, h: 740 },
     href: "/products/purecap-one",
     pieces: [
       { kind: "droplet", x: 383, y: 178, w: 104, h: 104, rot: 0, mirror: false, layer: "fruit", dur: "4.1s", delay: "-1.2s" },
@@ -56,7 +56,7 @@ const SLIDES: BottleSlide[] = [
     backdrop: "#9EB4C7",
     bottleColor: "#39566e",
     bottleFilter: "hue-rotate(95deg) saturate(0.82) brightness(1.03)",
-    bottleBox: { x: 460, y: 70, w: 520, h: 680 },
+    bottleBox: { x: 460, y: 45, w: 520, h: 740 },
     href: "/shop",
     pieces: [
       { kind: "cap", x: 376, y: 170, w: 132, h: 132, rot: -15, mirror: true, layer: "fruit", dur: "3.8s", delay: "-1.4s" },
@@ -74,7 +74,7 @@ const SLIDES: BottleSlide[] = [
     backdrop: "#E8D494",
     bottleColor: "#b8a376",
     bottleFilter: "sepia(0.32) saturate(0.9) brightness(1.06)",
-    bottleBox: { x: 460, y: 70, w: 520, h: 680 },
+    bottleBox: { x: 460, y: 45, w: 520, h: 740 },
     href: "/shop",
     pieces: [
       { kind: "droplet", x: 387, y: 147, w: 123, h: 123, rot: 0, mirror: false, layer: "fruit", dur: "4.3s", delay: "-2.1s" },
@@ -92,7 +92,7 @@ const SLIDES: BottleSlide[] = [
     backdrop: "#E3A9B4",
     bottleColor: "#9c5666",
     bottleFilter: "hue-rotate(-135deg) saturate(0.88) brightness(1.04)",
-    bottleBox: { x: 460, y: 70, w: 520, h: 680 },
+    bottleBox: { x: 460, y: 45, w: 520, h: 740 },
     href: "/shop",
     pieces: [
       { kind: "cap", x: 372, y: 142, w: 128, h: 128, rot: 0, mirror: false, layer: "fruit", dur: "4.4s", delay: "-1.0s" },
