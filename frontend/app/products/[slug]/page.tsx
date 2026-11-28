@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ArrowRight, ChevronRight, Droplet, ListChecks } from "lucide-react";
 import { ProductBuy } from "@/components/product-buy";
+import { PureCapProductHero } from "@/components/purecap-product-hero";
 import { ProductVisual } from "@/components/product-visual";
 import { ReviewPanel } from "@/components/review-panel";
 import { getProduct, getReviews, listProducts } from "@/lib/catalog";
@@ -58,7 +59,7 @@ export default async function ProductPage({ params }: Props) {
       <Link href="/shop">Shop</Link><ChevronRight size={14} aria-hidden="true" />
       <span aria-current="page">{product.title}</span>
     </nav>
-    <ProductBuy product={featuredProduct} />
+    {slug === "purecap-one" ? <PureCapProductHero product={featuredProduct} /> : <ProductBuy product={featuredProduct} />}
     <div className="detail-sections">
       <section className="panel commerce-detail-panel">
         <h2><ListChecks size={22} aria-hidden="true" /> Specifications</h2>
