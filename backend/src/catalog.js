@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import { ApiError, objectId, send, slug } from "./http.js";
 import { Coupon, HomepageContent, Inventory, Product, Review, Variant } from "./models/index.js";
+import { getPgProduct, listPgProducts } from "./pg-products.js";
 
 export const demoVariantId = "000000000000000000000011";
 const demo = {
@@ -151,6 +152,10 @@ export function catalogHandlers(config) {
   return {
     async products(req, res) {
       const input = productsQuery.parse(req.query);
+      if (config.databaseUrl) {
+        const { items, meta } = await listPgProducts(config.databaseUrl, input);
+        return send(res, items, { meta });
+      }
       const { page, limit, q, sort } = input;
       if (!databaseMode(config)) {
         const total = demoMatches(input) ? 1 : 0;
@@ -183,6 +188,9 @@ export function catalogHandlers(config) {
 
     async product(req, res) {
       const requestedSlug = slug.parse(req.params.slug);
+      if (config.databaseUrl) {
+        return send(res, await getPgProduct(config.databaseUrl, requestedSlug));
+      }
       if (!databaseMode(config)) {
         if (requestedSlug !== demo.slug) throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
         return send(res, productView(demo));

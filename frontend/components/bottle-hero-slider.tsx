@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Product } from "@/lib/catalog";
 import { PureCapBottle3D } from "./purecap-bottle-3d";
 import { useStore } from "./store-state";
 
@@ -38,7 +39,7 @@ const SLIDES: BottleSlide[] = [
     backdrop: "#9BB89F",
     bottleColor: "#2d4c37",
     bottleFilter: "none",
-    bottleBox: { x: 460, y: 45, w: 520, h: 740 },
+    bottleBox: { x: 420, y: 110, w: 600, h: 590 },
     href: "/products/purecap-one",
     pieces: [
       { kind: "droplet", x: 383, y: 178, w: 104, h: 104, rot: 0, mirror: false, layer: "fruit", dur: "4.1s", delay: "-1.2s" },
@@ -56,7 +57,7 @@ const SLIDES: BottleSlide[] = [
     backdrop: "#9EB4C7",
     bottleColor: "#39566e",
     bottleFilter: "hue-rotate(95deg) saturate(0.82) brightness(1.03)",
-    bottleBox: { x: 460, y: 45, w: 520, h: 740 },
+    bottleBox: { x: 420, y: 110, w: 600, h: 590 },
     href: "/shop",
     pieces: [
       { kind: "cap", x: 376, y: 170, w: 132, h: 132, rot: -15, mirror: true, layer: "fruit", dur: "3.8s", delay: "-1.4s" },
@@ -74,7 +75,7 @@ const SLIDES: BottleSlide[] = [
     backdrop: "#E8D494",
     bottleColor: "#b8a376",
     bottleFilter: "sepia(0.32) saturate(0.9) brightness(1.06)",
-    bottleBox: { x: 460, y: 45, w: 520, h: 740 },
+    bottleBox: { x: 420, y: 110, w: 600, h: 590 },
     href: "/shop",
     pieces: [
       { kind: "droplet", x: 387, y: 147, w: 123, h: 123, rot: 0, mirror: false, layer: "fruit", dur: "4.3s", delay: "-2.1s" },
@@ -92,7 +93,7 @@ const SLIDES: BottleSlide[] = [
     backdrop: "#E3A9B4",
     bottleColor: "#9c5666",
     bottleFilter: "hue-rotate(-135deg) saturate(0.88) brightness(1.04)",
-    bottleBox: { x: 460, y: 45, w: 520, h: 740 },
+    bottleBox: { x: 420, y: 110, w: 600, h: 590 },
     href: "/shop",
     pieces: [
       { kind: "cap", x: 372, y: 142, w: 128, h: 128, rot: 0, mirror: false, layer: "fruit", dur: "4.4s", delay: "-1.0s" },
@@ -162,13 +163,34 @@ function easeOutQuad(x: number): number {
   return 1 - (1 - c) * (1 - c);
 }
 
-export function BottleHeroSlider() {
+export function BottleHeroSlider({ initialProducts = [] }: { initialProducts?: Product[] }) {
   const { cart, customer } = useStore();
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
+  const slides = useMemo<BottleSlide[]>(() => {
+    const dbSlides = initialProducts
+      .filter((p) => !p.isDemo)
+      .slice(0, 6)
+      .map((p, idx) => {
+        const template = SLIDES[idx % SLIDES.length];
+        const v = p.variants[0];
+        return {
+          id: p.id,
+          name: p.title,
+          backdrop: p.backdropColor || template.backdrop,
+          bottleColor: v?.colorCode || template.bottleColor,
+          bottleFilter: template.bottleFilter,
+          bottleBox: template.bottleBox,
+          href: `/products/${p.slug}`,
+          pieces: template.pieces,
+        };
+      });
+    return dbSlides.length > 0 ? dbSlides : SLIDES;
+  }, [initialProducts]);
+
   const [active, setActive] = useState(0);
   const [wordStyles, setWordStyles] = useState<{ fontSize: string; letterSpacing: string; top: string }[]>(() =>
-    SLIDES.map(() => ({ fontSize: "calc(370 * var(--u))", letterSpacing: "0.005em", top: "calc(217 * var(--u))" }))
+    slides.map(() => ({ fontSize: "calc(370 * var(--u))", letterSpacing: "0.005em", top: "calc(217 * var(--u))" }))
   );
 
   const activeRef = useRef(0);
@@ -219,7 +241,7 @@ export function BottleHeroSlider() {
     const visibleDesignW = isMobile ? Math.min(1440, w / safeU) * 0.92 : 1330;
     const maxDesignW = isMobile ? visibleDesignW : 1400;
 
-    const nextWordStyles = SLIDES.map((slide) => {
+    const nextWordStyles = slides.map((slide) => {
       let F = 445;
       let tracking = "0.005em";
       if (ctx) {
@@ -248,7 +270,8 @@ export function BottleHeroSlider() {
   const goTo = useCallback(
     (targetIndex: number, dirOverride?: 1 | -1) => {
       if (busyRef.current) return;
-      const count = SLIDES.length;
+      const count = slides.length;
+      if (count <= 1) return;
       const next = ((targetIndex % count) + count) % count;
       const curr = activeRef.current;
       if (next === curr) return;
@@ -441,7 +464,7 @@ export function BottleHeroSlider() {
           }
         }}
       >
-        {SLIDES.map((slide, idx) => (
+        {slides.map((slide, idx) => (
           <section
             key={slide.id}
             ref={(el) => {
@@ -601,7 +624,7 @@ export function BottleHeroSlider() {
           </Link>
 
           <div ref={tabsWrapRef} className="hero-tabs is-hidden" role="tablist" aria-label="Bottle editions">
-            {SLIDES.map((slide, idx) => (
+            {slides.map((slide, idx) => (
               <button
                 key={slide.id}
                 ref={(el) => {
@@ -638,7 +661,7 @@ export function BottleHeroSlider() {
           </svg>
         </button>
 
-        <Link ref={shopBtnRef} href={SLIDES[active].href} className="hero-shop-now is-hidden">
+        <Link ref={shopBtnRef} href={(slides[active] ?? slides[0]).href} className="hero-shop-now is-hidden">
           SHOP NOW
         </Link>
 

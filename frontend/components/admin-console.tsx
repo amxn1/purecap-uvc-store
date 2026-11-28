@@ -8,7 +8,7 @@ import {
   LayoutTemplate, LogOut, Package, ShieldCheck, ShoppingBag, Star, Tag, Truck, UsersRound, Warehouse,
 } from "lucide-react";
 import { api, downloadCsv, errorMessage, post } from "@/lib/api";
-import { money } from "@/lib/catalog";
+import { money, type Product } from "@/lib/catalog";
 import { useResource } from "@/lib/resource";
 import { labelStatus, OrderSummary, OrderTable, type Order } from "./order-details";
 import { useStore } from "./store-state";
@@ -84,15 +84,35 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
     } catch (error) { setMessage(errorMessage(error)); }
   }
 
-  async function change(method: "POST" | "PATCH", path: string, body: unknown, success: string) {
+  async function change(method: "POST" | "PATCH" | "DELETE", path: string, body: unknown, success: string) {
     setWorking(true);
     setMessage("");
     try {
-      await api(path, { method, token: staff?.accessToken, body: JSON.stringify(body) });
+      await api(path, { method, token: staff?.accessToken, body: body === undefined ? undefined : JSON.stringify(body) });
       setRevision((value) => value + 1);
       setMessage(success);
     } catch (error) { setMessage(errorMessage(error)); }
     finally { setWorking(false); }
+  }
+
+  function createProduct(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const priceInr = Number(fields.get("priceInr") || 2999);
+    void change("POST", "/admin/products", {
+      title: String(fields.get("title") || "").trim(),
+      slug: String(fields.get("slug") || "").trim() || undefined,
+      shortDescription: String(fields.get("shortDescription") || "").trim(),
+      color: String(fields.get("color") || "Forest").trim(),
+      colorCode: String(fields.get("colorCode") || "#2d4c37").trim(),
+      backdropColor: String(fields.get("backdropColor") || "#9BB89F").trim(),
+      capacityMl: Number(fields.get("capacityMl") || 500),
+      pricePaise: Math.round(priceInr * 100),
+      availableQuantity: Number(fields.get("availableQuantity") || 12),
+      featured: fields.get("featured") === "on",
+    }, "Product saved to PostgreSQL.");
+    form.reset();
   }
 
   function filter(event: FormEvent<HTMLFormElement>) {
@@ -194,7 +214,84 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
             key={shipment.id} type="button" className="button" disabled={working} onClick={() => change("PATCH", `/admin/shipments/${shipment.id}`, { status: "delivered" }, "Delivery recorded.")}>Mark delivered</button>)}
           <div className="admin-tools"><h2>Invoice and refunds</h2><p className="muted">Available once live order and payment workflows are connected.</p></div>
         </section>}
-        {!list && section !== "dashboard" && section !== "analytics" && <section className="panel">
+        {section === "products" && <>
+          <section className="panel">
+            <h2>Add bottle product</h2>
+            <p className="muted">Changes save directly to your local PostgreSQL database and update the storefront immediately.</p>
+            <form className="stack-form" onSubmit={createProduct}>
+              <div className="two-columns">
+                <label>Product name<input name="title" placeholder="PureCap Terra" required maxLength={120} /></label>
+                <label>URL slug (optional)<input name="slug" placeholder="purecap-terra" maxLength={100} /></label>
+              </div>
+              <label>Short description<input name="shortDescription" placeholder="Vacuum-insulated 500 mL bottle with closed-cap UV-C cycle." required maxLength={300} /></label>
+              <div className="two-columns">
+                <label>Price (INR ₹)<input name="priceInr" type="number" min="1" step="1" defaultValue="2999" required /></label>
+                <label>Capacity (mL)<input name="capacityMl" type="number" min="100" max="5000" defaultValue="500" required /></label>
+              </div>
+              <div className="two-columns">
+                <label>Colour name<input name="color" defaultValue="Forest" required maxLength={40} /></label>
+                <label>Stock quantity<input name="availableQuantity" type="number" min="0" defaultValue="12" required /></label>
+              </div>
+              <div className="two-columns">
+                <label>Bottle 3D colour<input name="colorCode" type="color" defaultValue="#2d4c37" /></label>
+                <label>Hero backdrop colour<input name="backdropColor" type="color" defaultValue="#9BB89F" /></label>
+              </div>
+              <label className="checkbox"><input name="featured" type="checkbox" defaultChecked /> Show on homepage 3D slider</label>
+              <button className="button" disabled={working}>{working ? "Saving…" : "Add product"}</button>
+            </form>
+          </section>
+          <section className="panel admin-tools">
+            <h2>Live catalog ({Array.isArray(result.data) ? result.data.length : 0})</h2>
+            {Array.isArray(result.data) && result.data.length > 0 ? (
+              <div className="stack-list">
+                {(result.data as Product[]).map((item) => {
+                  const v = item.variants[0];
+                  return (
+                    <div key={item.id} className="cart-row" style={{ justifyContent: "space-between", paddingBlock: "12px" }}>
+                      <div>
+                        <strong>{item.title}</strong> <span className="muted">/{item.slug}</span>
+                        <p className="muted" style={{ fontSize: "13px", marginTop: "2px" }}>
+                          {v ? `${v.capacityMl} mL · ${v.color} · ${money(v.pricePaise, v.currency)} · Stock: ${v.availableQuantity}` : "No variant"}
+                          {item.featured ? " · Featured" : ""}
+                        </p>
+                      </div>
+                      <div className="button-row">
+                        {v && (
+                          <button
+                            type="button"
+                            className="button secondary small"
+                            disabled={working}
+                            onClick={() => change("PATCH", `/admin/products/${encodeURIComponent(item.id)}`, { availableQuantity: v.availableQuantity + 5 }, `Added 5 stock to ${item.title}.`)}
+                          >
+                            +5 Stock
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="button secondary small"
+                          disabled={working}
+                          onClick={() => change("PATCH", `/admin/products/${encodeURIComponent(item.id)}`, { featured: !item.featured }, `${item.title} ${item.featured ? "removed from" : "added to"} homepage slider.`)}
+                        >
+                          {item.featured ? "Unfeature" : "Feature"}
+                        </button>
+                        <button
+                          type="button"
+                          className="button small"
+                          style={{ background: "#8e3629", borderColor: "#8e3629" }}
+                          disabled={working}
+                          onClick={() => change("DELETE", `/admin/products/${encodeURIComponent(item.id)}`, undefined, `Removed ${item.title}.`)}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : <p className="muted">No products in PostgreSQL yet.</p>}
+          </section>
+        </>}
+        {!list && section !== "dashboard" && section !== "analytics" && section !== "products" && <section className="panel">
           <h2>Workspace controls</h2>
           <ul className="simple-list">{config.tasks.map((task) => <li key={task}>{task}</li>)}</ul>
           <p className="muted">This screen is a scaffold for the staff workflow.</p>

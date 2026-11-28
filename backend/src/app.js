@@ -10,11 +10,11 @@ import { getConfig } from "./config.js";
 import { customerCommerce } from "./customer.js";
 import { ApiError, handleError, objectId, paymentsDisabled, requestId, send, slug, unavailable } from "./http.js";
 import { orderHandlers } from "./orders.js";
+import { createPgProduct, deletePgProduct, listPgProducts, updatePgProduct } from "./pg-products.js";
 
 const staffPlaceholders = [
-  ["get", "/products", "catalog:read"], ["post", "/products", "catalog:write"],
-  ["get", "/products/:id", "catalog:read"], ["patch", "/products/:id", "catalog:write"],
-  ["delete", "/products/:id", "catalog:write"], ["get", "/products/:id/variants", "catalog:read"],
+  ["get", "/products/:id", "catalog:read"],
+  ["get", "/products/:id/variants", "catalog:read"],
   ["post", "/products/:id/variants", "catalog:write"], ["patch", "/variants/:id", "catalog:write"],
   ["delete", "/variants/:id", "catalog:write"], ["post", "/media/sign", "media:write"],
   ["get", "/inventory", "inventory:read"], ["patch", "/inventory/:id", "inventory:write"],
@@ -56,6 +56,19 @@ function adminRouter(config) {
   router.post("/orders/:id/shipments", permit("shipments:write"), validatePathParams, orders.ship);
   router.patch("/shipments/:id", permit("shipments:write"), validatePathParams, orders.deliver);
   router.post("/orders/:id/refunds", permit("refunds:write"), validatePathParams, paymentsDisabled);
+  router.get("/products", permit("catalog:read"), async (_req, res) => {
+    const { items, meta } = await listPgProducts(config.databaseUrl, { limit: 100 });
+    return send(res, items, { meta });
+  });
+  router.post("/products", permit("catalog:write"), async (req, res) => {
+    return send(res, await createPgProduct(config.databaseUrl, req.body), { status: 201 });
+  });
+  router.patch("/products/:id", permit("catalog:write"), async (req, res) => {
+    return send(res, await updatePgProduct(config.databaseUrl, req.params.id, req.body));
+  });
+  router.delete("/products/:id", permit("catalog:write"), async (req, res) => {
+    return send(res, await deletePgProduct(config.databaseUrl, req.params.id));
+  });
   for (const [method, path, permission] of staffPlaceholders) {
     router[method](path, permit(permission), validatePathParams, unavailable);
   }

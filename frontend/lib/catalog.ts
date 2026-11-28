@@ -19,6 +19,7 @@ export type Product = {
   description: string;
   shortDescription: string;
   featured: boolean;
+  backdropColor?: string;
   gallery: { url: string; alt: string }[];
   specs: Record<string, string>;
   approvedClaims: string[];
@@ -46,7 +47,7 @@ export const money = (amount: number, currency = "INR") => new Intl.NumberFormat
 
 export async function listProducts(query = "") {
   try {
-    const result = await api<Product[]>(`/products${query ? `?${query}` : ""}`, { next: { revalidate: 300 } });
+    const result = await api<Product[]>(`/products${query ? `?${query}` : ""}`, { cache: "no-store" });
     if (result.data.length || !demoEnabled || result.meta?.total) return result;
   } catch {
     if (!demoEnabled) return { data: [], meta: { total: 0, page: 1, limit: 12 } };
@@ -67,10 +68,10 @@ function filterDemo(query: URLSearchParams) {
 
 export async function getProduct(slug: string) {
   if (demoEnabled && slug === demo.slug) {
-    try { return (await api<Product>(`/products/${encodeURIComponent(slug)}`, { next: { revalidate: 300 } })).data; }
+    try { return (await api<Product>(`/products/${encodeURIComponent(slug)}`, { cache: "no-store" })).data; }
     catch { return demo; }
   }
-  try { return (await api<Product>(`/products/${encodeURIComponent(slug)}`, { next: { revalidate: 300 } })).data; }
+  try { return (await api<Product>(`/products/${encodeURIComponent(slug)}`, { cache: "no-store" })).data; }
   catch (error) {
     if (error instanceof ApiError && error.status === 404) return null;
     return null;

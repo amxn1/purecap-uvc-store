@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 
 type PureCapBottle3DProps = {
   color: string;
@@ -10,6 +11,74 @@ type PureCapBottle3DProps = {
   className?: string;
 };
 
+function createPowderCoatBump(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    for (let i = 0; i < data.length; i += 4) {
+      const v = 115 + Math.floor(Math.random() * 26);
+      data[i] = v;
+      data[i + 1] = v;
+      data[i + 2] = v;
+      data[i + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 5);
+  return tex;
+}
+
+function createBrushedSteelTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.fillStyle = "#c8cfd4";
+    ctx.fillRect(0, 0, size, size);
+    for (let y = 0; y < size; y++) {
+      const alpha = 0.06 + Math.random() * 0.1;
+      const shade = Math.random() > 0.5 ? 255 : 140;
+      ctx.fillStyle = `rgba(${shade},${shade},${shade},${alpha})`;
+      ctx.fillRect(0, y, size, 1);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 3);
+  return tex;
+}
+
+function createBottleLabelTexture(): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = "rgba(255, 253, 245, 0.72)";
+    ctx.font = "700 44px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("purecap.", w / 2, h / 2);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = 4;
+  return tex;
+}
+
 export function PureCapBottle3D({
   color,
   accentColor = "#7c5cff",
@@ -17,8 +86,8 @@ export function PureCapBottle3D({
   className,
 }: PureCapBottle3DProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const bodyMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
-  const capMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const bodyMatRef = useRef<THREE.MeshPhysicalMaterial | null>(null);
+  const capMatRef = useRef<THREE.MeshPhysicalMaterial | null>(null);
   const activeRef = useRef(isActive);
   const manualOpenRef = useRef<boolean | null>(null);
   const [capState, setCapState] = useState<"auto" | "open" | "closed">("auto");
@@ -38,8 +107,8 @@ export function PureCapBottle3D({
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
-    camera.position.set(0, 0.25, 9.6);
-    camera.lookAt(0, 0.15, 0);
+    camera.position.set(0, 0.4, 10.2);
+    camera.lookAt(0, 0.4, 0);
 
     const renderer = new THREE.WebGLRenderer({
       alpha: true,
@@ -48,8 +117,13 @@ export function PureCapBottle3D({
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 1.05;
     host.appendChild(renderer.domElement);
+
+    // Studio softbox environment reflections
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
 
     const syncSize = () => {
       const w = Math.max(1, host.clientWidth);
@@ -63,103 +137,144 @@ export function PureCapBottle3D({
     ro.observe(host);
 
     // Studio Lighting
-    const hemi = new THREE.HemisphereLight(0xfffdf5, 0x2a382e, 1.35);
+    const hemi = new THREE.HemisphereLight(0xfffdf5, 0x263229, 0.9);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff7e6, 2.2);
+    const keyLight = new THREE.DirectionalLight(0xfff8eb, 1.85);
     keyLight.position.set(4.5, 6.5, 5.5);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xdbeafe, 1.45);
-    rimLight.position.set(-5.0, 3.0, -3.5);
+    const rimLight = new THREE.DirectionalLight(0xdbeafe, 1.35);
+    rimLight.position.set(-5.0, 3.0, -4.0);
     scene.add(rimLight);
 
-    const fillLight = new THREE.DirectionalLight(0xffffff, 0.75);
+    const fillLight = new THREE.DirectionalLight(0xffffff, 0.55);
     fillLight.position.set(0, -3.5, 4.0);
     scene.add(fillLight);
 
-    // Root assembly centered so full bottle + lifted cap stay inside frustum
+    // Root assembly
     const bottleRoot = new THREE.Group();
     bottleRoot.position.y = -0.2;
     scene.add(bottleRoot);
 
-    const bodyMat = new THREE.MeshStandardMaterial({
+    const powderBump = createPowderCoatBump();
+    const brushedTex = createBrushedSteelTexture();
+    const labelTex = createBottleLabelTexture();
+
+    const bodyMat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(color),
-      roughness: 0.44,
-      metalness: 0.22,
+      roughness: 0.54,
+      metalness: 0.16,
+      clearcoat: 0.14,
+      clearcoatRoughness: 0.52,
+      bumpMap: powderBump,
+      bumpScale: 0.008,
+      envMapIntensity: 0.85,
     });
-    const capMat = new THREE.MeshStandardMaterial({
+    const capMat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(color),
-      roughness: 0.4,
-      metalness: 0.24,
+      roughness: 0.48,
+      metalness: 0.18,
+      clearcoat: 0.18,
+      clearcoatRoughness: 0.45,
+      bumpMap: powderBump,
+      bumpScale: 0.006,
+      envMapIntensity: 0.9,
     });
     bodyMatRef.current = bodyMat;
     capMatRef.current = capMat;
 
-    const steelMat = new THREE.MeshStandardMaterial({
-      color: 0xd9e0e3,
-      roughness: 0.24,
-      metalness: 0.86,
+    const steelMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe2e7ea,
+      roughness: 0.22,
+      metalness: 0.94,
+      roughnessMap: brushedTex,
+      clearcoat: 0.25,
+      clearcoatRoughness: 0.2,
+      envMapIntensity: 1.45,
     });
 
-    const gasketMat = new THREE.MeshStandardMaterial({
-      color: 0x263029,
-      roughness: 0.65,
-      metalness: 0.05,
+    const gasketMat = new THREE.MeshPhysicalMaterial({
+      color: 0x222b25,
+      roughness: 0.72,
+      metalness: 0.04,
+      sheen: 0.35,
+      sheenRoughness: 0.6,
     });
 
-    // 1. Bottle Body
+    // 1. Bottle Body (LatheGeometry with realistic rounded base & tapered shoulder)
     const points: THREE.Vector2[] = [
       new THREE.Vector2(0.0, -1.75),
-      new THREE.Vector2(0.76, -1.75),
-      new THREE.Vector2(0.84, -1.68),
-      new THREE.Vector2(0.86, -1.52),
-      new THREE.Vector2(0.86, 0.42),
-      new THREE.Vector2(0.84, 0.64),
-      new THREE.Vector2(0.74, 0.84),
-      new THREE.Vector2(0.62, 0.99),
-      new THREE.Vector2(0.56, 1.08),
+      new THREE.Vector2(0.72, -1.75),
+      new THREE.Vector2(0.81, -1.71),
+      new THREE.Vector2(0.855, -1.61),
+      new THREE.Vector2(0.86, -1.48),
+      new THREE.Vector2(0.86, 0.38),
+      new THREE.Vector2(0.85, 0.56),
+      new THREE.Vector2(0.79, 0.74),
+      new THREE.Vector2(0.69, 0.9),
+      new THREE.Vector2(0.6, 1.02),
+      new THREE.Vector2(0.56, 1.09),
       new THREE.Vector2(0.56, 1.12),
       new THREE.Vector2(0.0, 1.12),
     ];
-    const bodyGeo = new THREE.LatheGeometry(points, 64);
+    const bodyGeo = new THREE.LatheGeometry(points, 80);
     const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
     bottleRoot.add(bodyMesh);
 
-    // 2. Stainless Steel Neck & Threads
-    const neckGeo = new THREE.CylinderGeometry(0.51, 0.54, 0.34, 48, 1, true);
+    // Subtle printed wordmark decal on the lower front of the bottle
+    const decalGeo = new THREE.CylinderGeometry(0.863, 0.863, 0.42, 48, 1, true, -0.45, 0.9);
+    const decalMat = new THREE.MeshBasicMaterial({
+      map: labelTex,
+      transparent: true,
+      depthWrite: false,
+    });
+    const decalMesh = new THREE.Mesh(decalGeo, decalMat);
+    decalMesh.position.y = -1.12;
+    bottleRoot.add(decalMesh);
+
+    // 2. Brushed Stainless Steel Neck & Helical Screw Threads
+    const neckGeo = new THREE.CylinderGeometry(0.505, 0.54, 0.35, 64, 1, true);
     const neckMesh = new THREE.Mesh(neckGeo, steelMat);
     neckMesh.position.y = 1.25;
     bottleRoot.add(neckMesh);
 
-    const lipGeo = new THREE.TorusGeometry(0.51, 0.025, 16, 48);
+    const lipGeo = new THREE.TorusGeometry(0.505, 0.026, 20, 64);
     const lipMesh = new THREE.Mesh(lipGeo, steelMat);
     lipMesh.rotation.x = Math.PI / 2;
     lipMesh.position.y = 1.42;
     bottleRoot.add(lipMesh);
 
-    for (let i = 0; i < 2; i++) {
-      const threadGeo = new THREE.TorusGeometry(0.535, 0.014, 12, 48);
-      const thread = new THREE.Mesh(threadGeo, steelMat);
-      thread.rotation.x = Math.PI / 2;
-      thread.rotation.y = 0.06;
-      thread.position.y = 1.22 + i * 0.1;
-      bottleRoot.add(thread);
+    // Helical screw thread
+    const threadPts: THREE.Vector3[] = [];
+    const turns = 1.65;
+    const steps = 80;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const angle = t * Math.PI * 2 * turns;
+      const r = 0.532 - t * 0.015;
+      const y = 1.19 + t * 0.16;
+      threadPts.push(new THREE.Vector3(Math.cos(angle) * r, y, Math.sin(angle) * r));
     }
+    const threadCurve = new THREE.CatmullRomCurve3(threadPts);
+    const threadGeo = new THREE.TubeGeometry(threadCurve, 72, 0.014, 10, false);
+    const threadMesh = new THREE.Mesh(threadGeo, steelMat);
+    bottleRoot.add(threadMesh);
 
     // Removable food-grade silicone gasket
-    const gasketGeo = new THREE.TorusGeometry(0.555, 0.032, 16, 48);
+    const gasketGeo = new THREE.TorusGeometry(0.556, 0.032, 20, 64);
     const gasketMesh = new THREE.Mesh(gasketGeo, gasketMat);
     gasketMesh.rotation.x = Math.PI / 2;
     gasketMesh.position.y = 1.12;
     bottleRoot.add(gasketMesh);
 
-    // Inner cavity
-    const innerGeo = new THREE.CylinderGeometry(0.49, 0.49, 0.32, 32);
-    const innerMat = new THREE.MeshStandardMaterial({
-      color: 0x0e1d18,
-      roughness: 0.2,
-      metalness: 0.4,
+    // Inner stainless cavity
+    const innerGeo = new THREE.CylinderGeometry(0.485, 0.485, 0.34, 48, 1, true);
+    const innerMat = new THREE.MeshPhysicalMaterial({
+      color: 0x16241f,
+      roughness: 0.25,
+      metalness: 0.7,
+      side: THREE.BackSide,
     });
     const innerMesh = new THREE.Mesh(innerGeo, innerMat);
     innerMesh.position.y = 1.25;
@@ -171,61 +286,102 @@ export function PureCapBottle3D({
     capGroup.position.set(0, capSeatedY, 0);
     bottleRoot.add(capGroup);
 
-    const capOuterGeo = new THREE.CylinderGeometry(0.585, 0.59, 0.52, 56);
+    // Outer cap shell with top & bottom bevels
+    const capPoints: THREE.Vector2[] = [
+      new THREE.Vector2(0.0, -0.26),
+      new THREE.Vector2(0.56, -0.26),
+      new THREE.Vector2(0.59, -0.23),
+      new THREE.Vector2(0.59, 0.22),
+      new THREE.Vector2(0.56, 0.26),
+      new THREE.Vector2(0.18, 0.26),
+      new THREE.Vector2(0.17, 0.245),
+      new THREE.Vector2(0.0, 0.245),
+    ];
+    const capOuterGeo = new THREE.LatheGeometry(capPoints, 72);
     const capOuter = new THREE.Mesh(capOuterGeo, capMat);
     capGroup.add(capOuter);
 
-    const capTopRimGeo = new THREE.TorusGeometry(0.555, 0.03, 16, 56);
-    const capTopRim = new THREE.Mesh(capTopRimGeo, capMat);
-    capTopRim.rotation.x = Math.PI / 2;
-    capTopRim.position.y = 0.255;
-    capGroup.add(capTopRim);
-
-    const btnGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.025, 36);
+    // Flush circular button on top
+    const btnGeo = new THREE.CylinderGeometry(0.155, 0.155, 0.02, 48);
     const btnMesh = new THREE.Mesh(btnGeo, capMat);
-    btnMesh.position.y = 0.27;
+    btnMesh.position.y = 0.255;
     capGroup.add(btnMesh);
 
-    const btnRingGeo = new THREE.TorusGeometry(0.165, 0.008, 12, 36);
-    const btnRingMat = new THREE.MeshStandardMaterial({ color: 0x16241b, roughness: 0.5 });
+    const btnRingGeo = new THREE.TorusGeometry(0.165, 0.008, 12, 48);
+    const btnRingMat = new THREE.MeshStandardMaterial({ color: 0x131d16, roughness: 0.5 });
     const btnRing = new THREE.Mesh(btnRingGeo, btnRingMat);
     btnRing.rotation.x = Math.PI / 2;
-    btnRing.position.y = 0.275;
+    btnRing.position.y = 0.26;
     capGroup.add(btnRing);
 
-    const topLedGeo = new THREE.SphereGeometry(0.024, 16, 16);
+    // Top status LED dot
+    const topLedGeo = new THREE.SphereGeometry(0.022, 16, 16);
     const topLedMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: new THREE.Color(0x9fffe0),
       emissiveIntensity: 1.6,
-      roughness: 0.2,
+      roughness: 0.15,
     });
     const topLed = new THREE.Mesh(topLedGeo, topLedMat);
-    topLed.position.set(0, 0.275, 0.28);
+    topLed.position.set(0, 0.262, 0.28);
     capGroup.add(topLed);
 
-    // Underside UV-C quartz window & LED ring
-    const underHousingGeo = new THREE.CylinderGeometry(0.52, 0.52, 0.04, 48);
+    // Recessed USB-C charging port on side of cap
+    const usbBezelGeo = new THREE.BoxGeometry(0.15, 0.055, 0.03);
+    const usbBezelMat = new THREE.MeshStandardMaterial({ color: 0x18201b, roughness: 0.4, metalness: 0.6 });
+    const usbBezel = new THREE.Mesh(usbBezelGeo, usbBezelMat);
+    usbBezel.position.set(0, 0.0, -0.585);
+    capGroup.add(usbBezel);
+
+    // Underside UV-C housing, reflector cone, 3 UV-C LED dies & quartz lens
+    const underHousingGeo = new THREE.CylinderGeometry(0.51, 0.51, 0.04, 56);
     const underHousing = new THREE.Mesh(underHousingGeo, steelMat);
     underHousing.position.y = -0.245;
     capGroup.add(underHousing);
 
-    const quartzGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.025, 40);
+    const reflectorGeo = new THREE.CylinderGeometry(0.32, 0.18, 0.07, 48, 1, true);
+    const reflectorMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf1f5f9,
+      metalness: 0.98,
+      roughness: 0.08,
+      side: THREE.DoubleSide,
+    });
+    const reflector = new THREE.Mesh(reflectorGeo, reflectorMat);
+    reflector.position.y = -0.23;
+    capGroup.add(reflector);
+
+    // 3 tiny UV-C LED emitter chips inside reflector
+    const chipGeo = new THREE.BoxGeometry(0.05, 0.018, 0.05);
+    const chipMat = new THREE.MeshStandardMaterial({
+      color: 0xd8b4fe,
+      emissive: new THREE.Color(0x8b5cf6),
+      emissiveIntensity: 2.8,
+    });
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2;
+      const chip = new THREE.Mesh(chipGeo, chipMat);
+      chip.position.set(Math.cos(a) * 0.11, -0.21, Math.sin(a) * 0.11);
+      capGroup.add(chip);
+    }
+
+    const quartzGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.02, 48);
     const quartzMat = new THREE.MeshPhysicalMaterial({
       color: 0xe0f2fe,
       emissive: new THREE.Color(accentColor),
-      emissiveIntensity: 0.55,
-      roughness: 0.1,
-      metalness: 0.1,
-      transmission: 0.45,
+      emissiveIntensity: 0.35,
+      roughness: 0.06,
+      metalness: 0.05,
+      transmission: 0.78,
+      ior: 1.46,
+      thickness: 0.25,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
     });
     const quartzMesh = new THREE.Mesh(quartzGeo, quartzMat);
     quartzMesh.position.y = -0.265;
     capGroup.add(quartzMesh);
 
-    const uvcRingGeo = new THREE.TorusGeometry(0.24, 0.022, 16, 48);
+    const uvcRingGeo = new THREE.TorusGeometry(0.25, 0.018, 16, 48);
     const uvcRingMat = new THREE.MeshStandardMaterial({
       color: 0xc4b5fd,
       emissive: new THREE.Color(0x7c3aed),
@@ -256,7 +412,6 @@ export function PureCapBottle3D({
     let curCapTilt = 0;
 
     const onPointerDown = (e: PointerEvent) => {
-      // Stop propagation so dragging the 3D bottle doesn't trigger slide swipe
       e.stopPropagation();
       isDragging = true;
       dragDistance = 0;
@@ -396,7 +551,7 @@ export function PureCapBottle3D({
 
       uvcLight.intensity = uvcPower;
       uvcRingMat.emissiveIntensity = 1.2 + uvcPower * 0.6;
-      quartzMat.emissiveIntensity = 0.35 + uvcPower * 0.25;
+      quartzMat.emissiveIntensity = 0.25 + uvcPower * 0.22;
       topLedMat.emissiveIntensity = ledPulse;
 
       renderer.render(scene, camera);
@@ -411,6 +566,11 @@ export function PureCapBottle3D({
       host.removeEventListener("pointermove", onPointerMove);
       host.removeEventListener("pointerup", onPointerUp);
       host.removeEventListener("pointercancel", onPointerUp);
+      powderBump.dispose();
+      brushedTex.dispose();
+      labelTex.dispose();
+      envTex.dispose();
+      pmrem.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === host) {
         host.removeChild(renderer.domElement);
@@ -445,7 +605,7 @@ export function PureCapBottle3D({
         style={{
           position: "absolute",
           left: "50%",
-          bottom: "calc(8 * var(--u))",
+          bottom: "calc(-28 * var(--u))",
           transform: "translateX(-50%)",
           padding: "calc(7 * var(--u)) calc(14 * var(--u))",
           borderRadius: "999px",
