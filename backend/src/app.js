@@ -8,9 +8,8 @@ import { analyticsHandlers } from "./analytics.js";
 import { catalogHandlers } from "./catalog.js";
 import { getConfig } from "./config.js";
 import { customerCommerce } from "./customer.js";
-import { ApiError, handleError, objectId, paymentsDisabled, productIdParam, requestId, requestLogger, send, slug, unavailable } from "./http.js";
+import { ApiError, handleError, objectId, paymentsDisabled, requestId, requestLogger, send, slug, unavailable } from "./http.js";
 import { orderHandlers } from "./orders.js";
-import { createPgProduct, deletePgProduct, listPgProducts, updatePgProduct } from "./pg-products.js";
 
 const staffPlaceholders = [
   ["get", "/products/:id", "catalog:read"],
@@ -43,6 +42,7 @@ function validatePathParams(req, _res, next) {
 
 function adminRouter(config) {
   const router = Router();
+  const catalog = catalogHandlers(config);
   const orders = orderHandlers(config);
   const analytics = analyticsHandlers(config);
   router.use("/auth", staffAuth(config));
@@ -56,21 +56,10 @@ function adminRouter(config) {
   router.post("/orders/:id/shipments", permit("shipments:write"), validatePathParams, orders.ship);
   router.patch("/shipments/:id", permit("shipments:write"), validatePathParams, orders.deliver);
   router.post("/orders/:id/refunds", permit("refunds:write"), validatePathParams, paymentsDisabled);
-  router.get("/products", permit("catalog:read"), async (_req, res) => {
-    const { items, meta } = await listPgProducts(config.databaseUrl, { limit: 100 });
-    return send(res, items, { meta });
-  });
-  router.post("/products", permit("catalog:write"), async (req, res) => {
-    return send(res, await createPgProduct(config.databaseUrl, req.body), { status: 201 });
-  });
-  router.patch("/products/:id", permit("catalog:write"), async (req, res) => {
-    const id = productIdParam.parse(req.params.id);
-    return send(res, await updatePgProduct(config.databaseUrl, id, req.body));
-  });
-  router.delete("/products/:id", permit("catalog:write"), async (req, res) => {
-    const id = productIdParam.parse(req.params.id);
-    return send(res, await deletePgProduct(config.databaseUrl, id));
-  });
+  router.get("/products", permit("catalog:read"), catalog.adminList);
+  router.post("/products", permit("catalog:write"), catalog.adminCreate);
+  router.patch("/products/:id", permit("catalog:write"), validatePathParams, catalog.adminUpdate);
+  router.delete("/products/:id", permit("catalog:write"), validatePathParams, catalog.adminDelete);
   for (const [method, path, permission] of staffPlaceholders) {
     router[method](path, permit(permission), validatePathParams, unavailable);
   }
@@ -102,7 +91,7 @@ export function createApp(config = getConfig()) {
   router.get("/health/ready", (_req, res) => send(res, {
     status: "ok",
     uptimeSeconds: Math.floor(process.uptime()),
-    catalogMode: config.databaseUrl ? "postgresql" : config.mongoUri ? "mongodb" : config.allowDemoCatalog ? "demo" : "unavailable"
+    catalogMode: config.mongoUri ? "mongodb" : config.allowDemoCatalog ? "demo" : "unavailable"
   }));
   router.get("/products", catalog.products);
   router.get("/products/:slug", catalog.product);

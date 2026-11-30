@@ -138,23 +138,10 @@ async function activeUser(id, audience) {
   return user;
 }
 
-function isLocalPgStaffMode(config, audience) {
-  return !config.production && !config.mongoUri && Boolean(config.databaseUrl) && audience === "staff" && authConfigured(config);
-}
-
-function localDevAdmin(config) {
-  return { _id: "000000000000000000000001", email: config.devAdminEmail, name: "PureCap Admin", role: "super_admin", permissions: [] };
-}
-
 export function requireRole(config, audience) {
   return async function authenticate(req, _res, next) {
     const token = /^Bearer (\S+)$/i.exec(req.get("Authorization") || "")?.[1];
     if (!token) throw authError();
-    if (isLocalPgStaffMode(config, audience)) {
-      readToken(token, config, audience, "access");
-      req.user = localDevAdmin(config);
-      return next();
-    }
     assertAuthReady(config);
     const payload = readToken(token, config, audience, "access");
     const [session, user] = await Promise.all([
@@ -179,15 +166,8 @@ export function permit(permission) {
 function refreshHandlers(router, config, audience) {
   const cookie = refreshCookie(config, audience);
   router.post("/refresh", requireOrigin(config), authLimiter(), async (req, res) => {
-    const suppliedToken = req.cookies[cookie.name];
-    if (isLocalPgStaffMode(config, audience)) {
-      const payload = readToken(suppliedToken, config, audience, "refresh");
-      const user = localDevAdmin(config);
-      const expiresAt = new Date(payload.exp * 1000);
-      const nextToken = refreshToken(config, user._id, audience, payload.sid, expiresAt);
-      return sessionResponse(config, res, user, audience, { _id: payload.sid, expiresAt }, nextToken);
-    }
     assertAuthReady(config);
+    const suppliedToken = req.cookies[cookie.name];
     const payload = readToken(suppliedToken, config, audience, "refresh");
     const user = await activeUser(payload.sub, audience);
     const query = activeSession(payload, audience);
@@ -342,16 +322,6 @@ export function staffAuth(config) {
   router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
   router.post("/login", requireOrigin(config), authLimiter(), async (req, res) => {
     const input = credentials.parse(req.body);
-    if (isLocalPgStaffMode(config, "staff")) {
-      if (input.email !== config.devAdminEmail || input.password !== config.devAdminPassword) {
-        throw authError("Email or password is incorrect.");
-      }
-      const user = localDevAdmin(config);
-      const sessionId = new mongoose.Types.ObjectId();
-      const expiresAt = new Date(Date.now() + refreshMs);
-      const refresh = refreshToken(config, user._id, "staff", sessionId, expiresAt);
-      return sessionResponse(config, res, user, "staff", { _id: sessionId, expiresAt }, refresh);
-    }
     assertAuthReady(config);
     const candidate = await authenticatePassword(input, "staff");
     const user = await activeUser(candidate._id, "staff");

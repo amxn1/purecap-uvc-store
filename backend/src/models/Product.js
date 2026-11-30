@@ -8,6 +8,7 @@ const productSchema = new Schema({
   shortDescription: { type: String, trim: true, maxlength: 320 },
   status: { type: String, enum: ['draft', 'published', 'archived'], default: 'draft', required: true },
   featured: { type: Boolean, default: false },
+  backdropColor: { type: String, trim: true, match: /^#[0-9a-fA-F]{6}$/ },
   gallery: [imageSchema],
   specs: { type: Map, of: String },
   usage: { type: String, maxlength: 4000 },

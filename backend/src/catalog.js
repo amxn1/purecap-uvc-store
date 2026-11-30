@@ -2,7 +2,6 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import { ApiError, objectId, send, slug } from "./http.js";
 import { Coupon, HomepageContent, Inventory, Product, Review, Variant } from "./models/index.js";
-import { getPgProduct, listPgProducts } from "./pg-products.js";
 
 export const demoVariantId = "000000000000000000000011";
 const demo = {
@@ -104,8 +103,9 @@ function variantView(variant) {
 }
 
 function cardView(product) {
-  const { _id, slug: productSlug, title, shortDescription, featured, gallery } = product;
-  return { id: String(_id), slug: productSlug, title, shortDescription, featured, gallery: mediaView(gallery) };
+  const { _id, slug: productSlug, title, shortDescription, featured, backdropColor, gallery } = product;
+  return { id: String(_id), slug: productSlug, title, shortDescription, featured,
+    ...(backdropColor ? { backdropColor } : {}), gallery: mediaView(gallery) };
 }
 
 function productView(product) {
@@ -152,10 +152,6 @@ export function catalogHandlers(config) {
   return {
     async products(req, res) {
       const input = productsQuery.parse(req.query);
-      if (config.databaseUrl) {
-        const { items, meta } = await listPgProducts(config.databaseUrl, input);
-        return send(res, items, { meta });
-      }
       const { page, limit, q, sort } = input;
       if (!databaseMode(config)) {
         const total = demoMatches(input) ? 1 : 0;
@@ -188,9 +184,6 @@ export function catalogHandlers(config) {
 
     async product(req, res) {
       const requestedSlug = slug.parse(req.params.slug);
-      if (config.databaseUrl) {
-        return send(res, await getPgProduct(config.databaseUrl, requestedSlug));
-      }
       if (!databaseMode(config)) {
         if (requestedSlug !== demo.slug) throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
         return send(res, productView(demo));
@@ -265,6 +258,115 @@ export function catalogHandlers(config) {
       const shippingPaise = serviceable && items.length ? config.shippingFeePaise : 0;
       return send(res, { items, subtotalPaise, discountPaise, shippingPaise, totalPaise: subtotalPaise - discountPaise + shippingPaise,
         currency: "INR", serviceable, shippingPending: !input.pinCode, paymentsEnabled: false });
+    },
+
+    async adminList(_req, res) {
+      if (!databaseMode(config)) {
+        return send(res, [productView(demo)], { meta: { page: 1, limit: 50, total: 1 } });
+      }
+      const rows = await Product.find({}).sort({ featured: -1, createdAt: -1 }).limit(100).lean();
+      const variants = await withAvailability(await Variant.find({ productId: { $in: rows.map((r) => r._id) } }).lean());
+      const byProduct = new Map();
+      for (const v of variants) {
+        const key = String(v.productId);
+        byProduct.set(key, [...(byProduct.get(key) || []), v]);
+      }
+      const items = rows.map((p) => productView({ ...p, variants: byProduct.get(String(p._id)) || [] }));
+      return send(res, items, { meta: { page: 1, limit: 100, total: items.length } });
+    },
+
+    async adminCreate(req, res) {
+      if (mongoose.connection.readyState !== 1) {
+        throw new ApiError(503, "CATALOG_UNAVAILABLE", "Connect MongoDB to save products.");
+      }
+      const schema = z.object({
+        title: z.string().trim().min(1).max(160),
+        slug: slug.optional(),
+        shortDescription: z.string().trim().min(1).max(320).default("Vacuum-insulated stainless steel bottle with closed-cap UV-C cycle."),
+        description: z.string().trim().min(1).max(12000).optional(),
+        featured: z.boolean().default(true),
+        color: z.string().trim().min(1).max(40).default("Forest"),
+        colorCode: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/).default("#2d4c37"),
+        backdropColor: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/).default("#9BB89F"),
+        capacityMl: z.coerce.number().int().min(100).max(5000).default(500),
+        pricePaise: z.coerce.number().int().min(100).max(100_000_000),
+        availableQuantity: z.coerce.number().int().min(0).max(100_000).default(12),
+        imageUrl: z.string().trim().min(1).max(500).default("/images/purecap-hero.webp"),
+      }).strict();
+      const input = schema.parse(req.body);
+      const productSlug = input.slug || input.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || `bottle-${Date.now()}`;
+      const product = await Product.create({
+        slug: productSlug,
+        title: input.title,
+        shortDescription: input.shortDescription,
+        description: input.description || input.shortDescription,
+        status: "published",
+        featured: input.featured,
+        backdropColor: input.backdropColor,
+        gallery: [{ url: input.imageUrl, alt: `${input.title} in ${input.color}` }],
+        specs: { Capacity: `${input.capacityMl} mL nominal`, Body: "Vacuum-insulated stainless steel", Charging: "USB-C", Cycle: "Manual, closed-cap UV-C" },
+      });
+      const sku = `${productSlug.toUpperCase()}-${input.capacityMl}-${Date.now().toString(36).toUpperCase()}`;
+      const variant = await Variant.create({
+        productId: product._id,
+        sku,
+        capacityMl: input.capacityMl,
+        color: input.color,
+        colorCode: input.colorCode,
+        pricePaise: input.pricePaise,
+        currency: "INR",
+        status: "active",
+      });
+      await Inventory.create({ variantId: variant._id, lotCode: "DEFAULT-LOT", onHand: input.availableQuantity, reserved: 0, held: 0, status: "available" });
+      return send(res, productView({ ...product.toObject(), variants: [{ ...variant.toObject(), availableQuantity: input.availableQuantity }] }), { status: 201 });
+    },
+
+    async adminUpdate(req, res) {
+      if (mongoose.connection.readyState !== 1) {
+        throw new ApiError(503, "CATALOG_UNAVAILABLE", "Connect MongoDB to update products.");
+      }
+      const patchSchema = z.object({
+        title: z.string().trim().min(1).max(160).optional(),
+        featured: z.boolean().optional(),
+        availableQuantity: z.coerce.number().int().min(0).max(100_000).optional(),
+        pricePaise: z.coerce.number().int().min(100).max(100_000_000).optional(),
+      }).strict();
+      const input = patchSchema.parse(req.body);
+      const product = await Product.findById(req.params.id);
+      if (!product) throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
+      if (input.title !== undefined) product.title = input.title;
+      if (input.featured !== undefined) product.featured = input.featured;
+      await product.save();
+      const variants = await Variant.find({ productId: product._id });
+      if (variants[0]) {
+        if (input.pricePaise !== undefined) {
+          variants[0].pricePaise = input.pricePaise;
+          await variants[0].save();
+        }
+        if (input.availableQuantity !== undefined) {
+          await Inventory.findOneAndUpdate(
+            { variantId: variants[0]._id },
+            { $set: { onHand: input.availableQuantity, reserved: 0, held: 0, status: "available" } },
+            { upsert: true }
+          );
+        }
+      }
+      const hydrated = await withAvailability(variants.map((v) => v.toObject()));
+      return send(res, productView({ ...product.toObject(), variants: hydrated }));
+    },
+
+    async adminDelete(req, res) {
+      if (mongoose.connection.readyState !== 1) {
+        throw new ApiError(503, "CATALOG_UNAVAILABLE", "Connect MongoDB to delete products.");
+      }
+      const product = await Product.findByIdAndDelete(req.params.id);
+      if (!product) throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
+      const variants = await Variant.find({ productId: product._id }).select("_id").lean();
+      await Promise.all([
+        Inventory.deleteMany({ variantId: { $in: variants.map((v) => v._id) } }),
+        Variant.deleteMany({ productId: product._id }),
+      ]);
+      return send(res, { deleted: true, id: req.params.id });
     }
   };
 }

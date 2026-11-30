@@ -111,7 +111,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
       pricePaise: Math.round(priceInr * 100),
       availableQuantity: Number(fields.get("availableQuantity") || 12),
       featured: fields.get("featured") === "on",
-    }, "Product saved to PostgreSQL.");
+    }, "Product saved to MongoDB.");
     form.reset();
   }
 
@@ -217,7 +217,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
         {section === "products" && <>
           <section className="panel">
             <h2>Add bottle product</h2>
-            <p className="muted">Changes save directly to your local PostgreSQL database and update the storefront immediately.</p>
+            <p className="muted">Changes save directly to MongoDB and update the storefront immediately.</p>
             <form className="stack-form" onSubmit={createProduct}>
               <div className="two-columns">
                 <label>Product name<input name="title" placeholder="PureCap Terra" required maxLength={120} /></label>
@@ -288,7 +288,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                   );
                 })}
               </div>
-            ) : <p className="muted">No products in PostgreSQL yet.</p>}
+            ) : <p className="muted">No products in MongoDB yet.</p>}
           </section>
         </>}
         {!list && section !== "dashboard" && section !== "analytics" && section !== "products" && <section className="panel">
