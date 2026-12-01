@@ -26,7 +26,13 @@ export function getConfig(env = process.env) {
     accessSecret: env.JWT_ACCESS_SECRET || "",
     refreshSecret: env.JWT_REFRESH_SECRET || "",
     challengeSecret: env.AUTH_CHALLENGE_SECRET || "",
+    authDelivery: env.AUTH_DELIVERY || "disabled",
     consoleAuthDelivery: !production && env.AUTH_DELIVERY === "console",
+    emailApiKey: env.EMAIL_SERVICE_API_KEY || "",
+    emailFrom: env.EMAIL_FROM || "PureCap <noreply@purecap.store>",
+    cloudinaryCloudName: env.CLOUDINARY_CLOUD_NAME || "",
+    cloudinaryApiKey: env.CLOUDINARY_API_KEY || "",
+    cloudinaryApiSecret: env.CLOUDINARY_API_SECRET || "",
     pinPrefixes,
     shippingFeePaise
   };

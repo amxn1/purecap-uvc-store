@@ -89,7 +89,14 @@ test("admin product routes enforce staff auth and readiness reports catalog mode
   const ready = await (await request("/health/ready")).json();
   assert.equal(ready.data.catalogMode, "demo");
 
-  const unauth = await request("/admin/products");
-  assert.equal(unauth.status, 401);
-  assert.equal((await unauth.json()).error.code, "AUTH_REQUIRED");
+  for (const path of ["/admin/products", "/admin/inventory", "/admin/coupons", "/admin/reviews", "/admin/customers", "/admin/staff"]) {
+    const unauth = await request(path);
+    assert.equal(unauth.status, 401);
+    assert.equal((await unauth.json()).error.code, "AUTH_REQUIRED");
+  }
+
+  const badSubscribe = await request("/newsletter/subscribe", jsonPost({ email: "not-an-email" }));
+  assert.equal(badSubscribe.status, 400);
+  const badTrack = await request("/orders/track/invalid-token");
+  assert.equal(badTrack.status, 503);
 });

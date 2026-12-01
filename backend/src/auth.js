@@ -7,6 +7,7 @@ import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { authConfigured } from "./config.js";
 import { ApiError, objectId, rateLimitHandler, send } from "./http.js";
+import { assertDeliveryReady, sendMail } from "./mail.js";
 import { AuthChallenge, RefreshSession, User } from "./models/index.js";
 
 const issuer = "uv-c-store-api";
@@ -41,12 +42,6 @@ function assertAuthReady(config) {
   }
 }
 
-function assertDeliveryReady(config) {
-  if (!config.consoleAuthDelivery) {
-    throw new ApiError(503, "AUTH_DELIVERY_UNAVAILABLE", "Email verification is unavailable.");
-  }
-}
-
 export function requireOrigin(config) {
   return function checkOrigin(req, _res, next) {
     if (req.get("Origin") && req.get("Origin") !== config.frontendOrigin) {
@@ -56,11 +51,20 @@ export function requireOrigin(config) {
   };
 }
 
-function sendCode(config, challenge, secret) {
+async function sendCode(config, challenge, secret, toEmail) {
   assertDeliveryReady(config);
-  console.info("Development authentication code", {
-    purpose: challenge.purpose, challengeId: String(challenge.id), code: secret
-  });
+  if (config.consoleAuthDelivery) {
+    console.info("Development authentication code", {
+      purpose: challenge.purpose, challengeId: String(challenge.id), code: secret
+    });
+    return;
+  }
+  const isReset = challenge.purpose === "reset-password";
+  const subject = isReset ? "Reset your PureCap password" : "Your PureCap verification code";
+  const text = isReset
+    ? `Use this password reset token: ${secret} (Challenge ID: ${challenge.id})`
+    : `Your PureCap verification code is ${secret}. It expires in 10 minutes.`;
+  await sendMail(config, { to: toEmail, subject, text });
 }
 
 function challengeHash(config, id, secret) {
@@ -209,9 +213,9 @@ function makeChallenge(config, user, purpose) {
   return { challenge, secret, response: { challengeId: challenge.id, expiresInSeconds } };
 }
 
-async function deliver(config, created) {
+async function deliver(config, created, toEmail) {
   await created.challenge.save();
-  if (created.challenge.userId) sendCode(config, created.challenge, created.secret);
+  if (created.challenge.userId) await sendCode(config, created.challenge, created.secret, toEmail);
 }
 
 async function consume(config, id, secret, purposes) {
@@ -248,7 +252,7 @@ export function customerAuth(config) {
       if (error.code !== 11000) throw error;
     }
     const challenge = makeChallenge(config, user, "signup");
-    await deliver(config, challenge);
+    await deliver(config, challenge, user?.email);
     return send(res, challenge.response, { status: 202 });
   });
   router.post("/login", limit, async (req, res) => {
@@ -257,7 +261,7 @@ export function customerAuth(config) {
     assertDeliveryReady(config);
     const user = await authenticatePassword(input, "customer");
     const challenge = makeChallenge(config, user, "login");
-    await deliver(config, challenge);
+    await deliver(config, challenge, user.email);
     return send(res, challenge.response, { status: 202 });
   });
   router.post("/verify-otp", requireOrigin(config), limit, async (req, res) => {
@@ -285,7 +289,7 @@ export function customerAuth(config) {
       ? await User.findOne({ _id: original.userId, accountType: "customer", blockedAt: null })
       : null;
     const challenge = makeChallenge(config, user, original.purpose);
-    await deliver(config, challenge);
+    await deliver(config, challenge, user?.email);
     return send(res, challenge.response, { status: 202 });
   });
   router.post("/forgot-password", limit, async (req, res) => {
@@ -294,7 +298,7 @@ export function customerAuth(config) {
     assertDeliveryReady(config);
     const user = await User.findOne({ email: input.email, accountType: "customer", blockedAt: null });
     const challenge = makeChallenge(config, user, "reset-password");
-    await deliver(config, challenge);
+    await deliver(config, challenge, user?.email);
     return send(res, { accepted: true }, { status: 202 });
   });
   router.post("/reset-password", limit, async (req, res) => {

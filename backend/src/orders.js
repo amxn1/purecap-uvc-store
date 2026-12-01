@@ -102,22 +102,22 @@ export function orderHandlers(config) {
       return orderDetails(filter, true, res);
     },
     async processing(req, res) {
-      fixtureMode(config);
       const { status, note } = z.object({ status: z.literal("processing"), note: optionalNote }).strict().parse(req.body);
-      const filter = { _id: req.params.id };
-      fixtureOrder(await Order.findOne(filter));
-      const order = await Order.findOneAndUpdate({ ...filter, fulfillmentStatus: "pending", isDevelopmentFixture: true },
+      const filter = { _id: req.params.id, ...(config.production ? { isDevelopmentFixture: false } : {}) };
+      const existing = await Order.findOne(filter);
+      if (!existing) throw orderMissing();
+      const order = await Order.findOneAndUpdate({ ...filter, fulfillmentStatus: "pending" },
         { $set: { fulfillmentStatus: status }, $push: { statusHistory: { status, note, actorId: req.user._id } } },
         { new: true, runValidators: true });
-      if (!order) throw conflict("Only pending fixture orders can move to processing.");
+      if (!order) throw conflict("Only pending orders can move to processing.");
       return send(res, orderView(order, { staff: true }));
     },
     async ship(req, res) {
-      fixtureMode(config);
       const { note, ...tracking } = shipmentInput.parse(req.body);
       const shipment = await mongoose.connection.transaction(async (session) => {
-        const order = fixtureOrder(await Order.findById(req.params.id).session(session));
-        if (order.fulfillmentStatus !== "processing") throw conflict("The fixture order must be processing.");
+        const order = await Order.findOne({ _id: req.params.id, ...(config.production ? { isDevelopmentFixture: false } : {}) }).session(session);
+        if (!order) throw orderMissing();
+        if (order.fulfillmentStatus !== "processing") throw conflict("The order must be processing.");
         const inventoryIds = order.allocations.map((allocation) => String(allocation.inventoryId));
         const availableLots = await Inventory.countDocuments({ _id: { $in: inventoryIds }, status: "available" }).session(session);
         if (availableLots !== new Set(inventoryIds).size) throw conflict("An allocated batch is held or missing.");
@@ -135,14 +135,14 @@ export function orderHandlers(config) {
       return send(res, shipmentView(shipment), { status: 201 });
     },
     async deliver(req, res) {
-      fixtureMode(config);
       const { note } = z.object({ status: z.literal("delivered"), note: optionalNote }).strict().parse(req.body);
       const shipment = await mongoose.connection.transaction(async (session) => {
         const tracking = await Shipment.findById(req.params.id).session(session);
         if (!tracking) throw new ApiError(404, "SHIPMENT_NOT_FOUND", "Shipment not found.");
-        const order = fixtureOrder(await Order.findById(tracking.orderId).session(session));
+        const order = await Order.findOne({ _id: tracking.orderId, ...(config.production ? { isDevelopmentFixture: false } : {}) }).session(session);
+        if (!order) throw orderMissing();
         if (tracking.status !== "shipped" || order.fulfillmentStatus !== "shipped") {
-          throw conflict("Only shipped fixture orders can be delivered.");
+          throw conflict("Only shipped orders can be delivered.");
         }
         const at = new Date();
         const event = { status: "delivered", at, note, actorId: req.user._id };

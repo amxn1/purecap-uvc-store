@@ -4,32 +4,20 @@ import express, { Router } from "express";
 import helmet from "helmet";
 import { z } from "zod";
 import { accountRouter, customerAuth, permit, requireRole, staffAuth } from "./auth.js";
+import { adminCrudHandlers } from "./admin-crud.js";
 import { analyticsHandlers } from "./analytics.js";
 import { catalogHandlers } from "./catalog.js";
 import { getConfig } from "./config.js";
 import { customerCommerce } from "./customer.js";
 import { ApiError, handleError, objectId, paymentsDisabled, requestId, requestLogger, send, slug, unavailable } from "./http.js";
 import { orderHandlers } from "./orders.js";
+import { publicExtrasHandlers } from "./public-extras.js";
 
 const staffPlaceholders = [
   ["get", "/products/:id", "catalog:read"],
   ["get", "/products/:id/variants", "catalog:read"],
   ["post", "/products/:id/variants", "catalog:write"], ["patch", "/variants/:id", "catalog:write"],
-  ["delete", "/variants/:id", "catalog:write"], ["post", "/media/sign", "media:write"],
-  ["get", "/inventory", "inventory:read"], ["patch", "/inventory/:id", "inventory:write"],
-  ["post", "/inventory/:id/hold", "inventory:quality"], ["post", "/inventory/:id/release", "inventory:quality"],
-  ["get", "/orders/:id/invoice", "orders:read"],
-  ["get", "/customers", "customers:read"], ["get", "/customers/:id/orders", "customers:read"],
-  ["get", "/coupons", "coupons:read"], ["post", "/coupons", "coupons:write"],
-  ["patch", "/coupons/:id", "coupons:write"], ["get", "/reviews", "reviews:moderate"],
-  ["patch", "/reviews/:id", "reviews:moderate"], ["delete", "/reviews/:id", "reviews:moderate"],
-  ["get", "/content/home", "content:read"], ["put", "/content/home", "content:write"],
-  ["post", "/content/home/publish", "content:publish"],
-  ["get", "/support", "support:read"], ["post", "/support", "support:write"], ["patch", "/support/:id", "support:write"]
-];
-
-const superAdminOnly = [
-  ["get", "/staff"], ["post", "/staff"], ["patch", "/staff/:id"], ["patch", "/customers/:id/status"]
+  ["delete", "/variants/:id", "catalog:write"]
 ];
 
 function validatePathParams(req, _res, next) {
@@ -43,8 +31,16 @@ function validatePathParams(req, _res, next) {
 function adminRouter(config) {
   const router = Router();
   const catalog = catalogHandlers(config);
+  const crud = adminCrudHandlers(config);
   const orders = orderHandlers(config);
   const analytics = analyticsHandlers(config);
+  const requireSuperAdmin = (req, _res, next) => {
+    if (req.user.role !== "super_admin") {
+      return next(new ApiError(403, "FORBIDDEN", "Super admin permission is required."));
+    }
+    next();
+  };
+
   router.use("/auth", staffAuth(config));
   router.use(requireRole(config, "staff"));
   router.get("/dashboard", permit("dashboard:read"), analytics.view);
@@ -52,6 +48,7 @@ function adminRouter(config) {
   router.get("/analytics/export", permit("analytics:export"), analytics.export);
   router.get("/orders", permit("orders:read"), orders.adminOrders);
   router.get("/orders/:id", permit("orders:read"), validatePathParams, orders.adminOrder);
+  router.get("/orders/:id/invoice", permit("orders:read"), validatePathParams, crud.orderInvoice);
   router.patch("/orders/:id/status", permit("orders:write"), validatePathParams, orders.processing);
   router.post("/orders/:id/shipments", permit("shipments:write"), validatePathParams, orders.ship);
   router.patch("/shipments/:id", permit("shipments:write"), validatePathParams, orders.deliver);
@@ -60,16 +57,31 @@ function adminRouter(config) {
   router.post("/products", permit("catalog:write"), catalog.adminCreate);
   router.patch("/products/:id", permit("catalog:write"), validatePathParams, catalog.adminUpdate);
   router.delete("/products/:id", permit("catalog:write"), validatePathParams, catalog.adminDelete);
+  router.post("/media/sign", permit("media:write"), crud.signMedia);
+  router.get("/inventory", permit("inventory:read"), crud.listInventory);
+  router.patch("/inventory/:id", permit("inventory:write"), validatePathParams, crud.patchInventory);
+  router.post("/inventory/:id/hold", permit("inventory:quality"), validatePathParams, crud.holdInventory);
+  router.post("/inventory/:id/release", permit("inventory:quality"), validatePathParams, crud.releaseInventory);
+  router.get("/coupons", permit("coupons:read"), crud.listCoupons);
+  router.post("/coupons", permit("coupons:write"), crud.createCoupon);
+  router.patch("/coupons/:id", permit("coupons:write"), validatePathParams, crud.patchCoupon);
+  router.get("/reviews", permit("reviews:moderate"), crud.listReviews);
+  router.patch("/reviews/:id", permit("reviews:moderate"), validatePathParams, crud.patchReview);
+  router.delete("/reviews/:id", permit("reviews:moderate"), validatePathParams, crud.deleteReview);
+  router.get("/customers", permit("customers:read"), crud.listCustomers);
+  router.get("/customers/:id/orders", permit("customers:read"), validatePathParams, crud.customerOrders);
+  router.patch("/customers/:id/status", requireSuperAdmin, validatePathParams, crud.patchCustomerStatus);
+  router.get("/content/home", permit("content:read"), crud.getHomeContent);
+  router.put("/content/home", permit("content:write"), crud.putHomeContent);
+  router.post("/content/home/publish", permit("content:publish"), crud.publishHomeContent);
+  router.get("/support", permit("support:read"), crud.listSupport);
+  router.post("/support", permit("support:write"), crud.createSupport);
+  router.patch("/support/:id", permit("support:write"), validatePathParams, crud.patchSupport);
+  router.get("/staff", requireSuperAdmin, crud.listStaff);
+  router.post("/staff", requireSuperAdmin, crud.createStaff);
+  router.patch("/staff/:id", requireSuperAdmin, validatePathParams, crud.patchStaff);
   for (const [method, path, permission] of staffPlaceholders) {
     router[method](path, permit(permission), validatePathParams, unavailable);
-  }
-  for (const [method, path] of superAdminOnly) {
-    router[method](path, (req, _res, next) => {
-      if (req.user.role !== "super_admin") {
-        return next(new ApiError(403, "FORBIDDEN", "Super admin permission is required."));
-      }
-      next();
-    }, validatePathParams, unavailable);
   }
   return router;
 }
@@ -85,6 +97,7 @@ export function createApp(config = getConfig()) {
 
   const router = Router();
   const catalog = catalogHandlers(config);
+  const extras = publicExtrasHandlers(config);
   const orders = orderHandlers(config);
   const customer = requireRole(config, "customer");
   router.get("/health", (_req, res) => send(res, { status: "ok" }));
@@ -100,10 +113,10 @@ export function createApp(config = getConfig()) {
   router.post("/checkout/quote", catalog.quote);
   router.post("/checkout/session", paymentsDisabled);
   router.post("/webhooks/payments/:provider", paymentsDisabled);
-  router.post("/orders/track/request", unavailable);
-  router.get("/orders/track/:token", unavailable);
-  router.post("/newsletter/subscribe", unavailable);
-  router.post("/newsletter/unsubscribe", unavailable);
+  router.post("/orders/track/request", extras.requestTracking);
+  router.get("/orders/track/:token", extras.trackByToken);
+  router.post("/newsletter/subscribe", extras.subscribe);
+  router.post("/newsletter/unsubscribe", extras.unsubscribe);
   router.use("/auth", customerAuth(config));
   router.use("/account", accountRouter(config));
   router.get("/orders", customer, orders.customerOrders);

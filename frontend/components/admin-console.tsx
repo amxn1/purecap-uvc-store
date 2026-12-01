@@ -84,7 +84,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
     } catch (error) { setMessage(errorMessage(error)); }
   }
 
-  async function change(method: "POST" | "PATCH" | "DELETE", path: string, body: unknown, success: string) {
+  async function change(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body: unknown, success: string) {
     setWorking(true);
     setMessage("");
     try {
@@ -291,7 +291,126 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
             ) : <p className="muted">No products in MongoDB yet.</p>}
           </section>
         </>}
-        {!list && section !== "dashboard" && section !== "analytics" && section !== "products" && <section className="panel">
+        {section === "inventory" && <section className="panel">
+          <h2>Inventory lots</h2>
+          {Array.isArray(result.data) && result.data.length > 0 ? <div className="stack-list">
+            {(result.data as { id: string; sku: string; lotCode: string; onHand: number; reserved: number; held: number; status: string }[]).map((lot) => (
+              <div key={lot.id} className="cart-row" style={{ justifyContent: "space-between", paddingBlock: "10px" }}>
+                <div><strong>{lot.sku}</strong> · Lot {lot.lotCode}<p className="muted" style={{ fontSize: "13px" }}>On hand: {lot.onHand} · Reserved: {lot.reserved} · Status: {lot.status}</p></div>
+                <div className="button-row">
+                  <button type="button" className="button secondary small" disabled={working} onClick={() => change("PATCH", `/admin/inventory/${lot.id}`, { onHand: lot.onHand + 5 }, `Added 5 units to ${lot.sku}.`)}>+5 Stock</button>
+                  <button type="button" className="button secondary small" disabled={working} onClick={() => change("POST", `/admin/inventory/${lot.id}/${lot.status === "held" ? "release" : "hold"}`, {}, `Updated ${lot.lotCode} status.`)}>{lot.status === "held" ? "Release" : "Hold batch"}</button>
+                </div>
+              </div>
+            ))}
+          </div> : <p className="muted">No inventory lots found in MongoDB.</p>}
+        </section>}
+        {section === "coupons" && <>
+          <section className="panel">
+            <h2>Create coupon</h2>
+            <form className="stack-form" onSubmit={(e) => {
+              e.preventDefault();
+              const f = new FormData(e.currentTarget);
+              void change("POST", "/admin/coupons", { code: String(f.get("code") || "").trim(), type: String(f.get("type") || "percent"), value: Number(f.get("value") || 10), minOrderPaise: Number(f.get("minOrderInr") || 0) * 100, active: true }, "Coupon created.");
+              e.currentTarget.reset();
+            }}>
+              <div className="two-columns">
+                <label>Code<input name="code" placeholder="PURECAP10" required maxLength={40} /></label>
+                <label>Type<select name="type"><option value="percent">Percent (%)</option><option value="fixed_paise">Fixed (paise)</option></select></label>
+              </div>
+              <div className="two-columns">
+                <label>Discount value<input name="value" type="number" min="1" defaultValue="10" required /></label>
+                <label>Min order (INR ₹)<input name="minOrderInr" type="number" min="0" defaultValue="0" /></label>
+              </div>
+              <button className="button" disabled={working}>Create coupon</button>
+            </form>
+          </section>
+          <section className="panel admin-tools">
+            <h2>Active & past coupons</h2>
+            {Array.isArray(result.data) && result.data.length > 0 ? <div className="stack-list">
+              {(result.data as { id: string; code: string; type: string; value: number; active: boolean }[]).map((c) => (
+                <div key={c.id} className="cart-row" style={{ justifyContent: "space-between", paddingBlock: "10px" }}>
+                  <div><strong>{c.code}</strong> · {c.type === "percent" ? `${c.value}% off` : money(c.value)} · {c.active ? "Active" : "Inactive"}</div>
+                  <button type="button" className="button secondary small" disabled={working} onClick={() => change("PATCH", `/admin/coupons/${c.id}`, { active: !c.active }, `${c.code} updated.`)}>{c.active ? "Disable" : "Enable"}</button>
+                </div>
+              ))}
+            </div> : <p className="muted">No coupons created yet.</p>}
+          </section>
+        </>}
+        {section === "reviews" && <section className="panel">
+          <h2>Customer reviews</h2>
+          {Array.isArray(result.data) && result.data.length > 0 ? <div className="stack-list">
+            {(result.data as { id: string; rating: number; title?: string; text: string; status: string }[]).map((r) => (
+              <div key={r.id} className="cart-row" style={{ justifyContent: "space-between", paddingBlock: "10px" }}>
+                <div><strong>{r.rating}/5 {r.title || ""}</strong> ({r.status})<p className="muted" style={{ fontSize: "13px" }}>{r.text}</p></div>
+                <div className="button-row">
+                  <button type="button" className="button secondary small" disabled={working} onClick={() => change("PATCH", `/admin/reviews/${r.id}`, { status: "published" }, "Review published.")}>Publish</button>
+                  <button type="button" className="button secondary small" disabled={working} onClick={() => change("PATCH", `/admin/reviews/${r.id}`, { status: "rejected" }, "Review rejected.")}>Reject</button>
+                  <button type="button" className="button small" style={{ background: "#8e3629", borderColor: "#8e3629" }} disabled={working} onClick={() => change("DELETE", `/admin/reviews/${r.id}`, undefined, "Review deleted.")}>Delete</button>
+                </div>
+              </div>
+            ))}
+          </div> : <p className="muted">No reviews awaiting moderation.</p>}
+        </section>}
+        {section === "customers" && <section className="panel">
+          <h2>Registered customers</h2>
+          {Array.isArray(result.data) && result.data.length > 0 ? <div className="stack-list">
+            {(result.data as { id: string; name: string; email: string; blocked: boolean }[]).map((u) => (
+              <div key={u.id} className="cart-row" style={{ justifyContent: "space-between", paddingBlock: "10px" }}>
+                <div><strong>{u.name}</strong> · {u.email} {u.blocked ? "· Blocked" : ""}</div>
+                {staff.user.role === "super_admin" && <button type="button" className="button secondary small" disabled={working} onClick={() => change("PATCH", `/admin/customers/${u.id}/status`, { blocked: !u.blocked }, `${u.name} ${u.blocked ? "unblocked" : "blocked"}.`)}>{u.blocked ? "Unblock" : "Block"}</button>}
+              </div>
+            ))}
+          </div> : <p className="muted">No customers registered yet.</p>}
+        </section>}
+        {section === "content" && <section className="panel">
+          <h2>Homepage CMS</h2>
+          <form className="stack-form" onSubmit={(e) => {
+            e.preventDefault();
+            const f = new FormData(e.currentTarget);
+            void change("PUT", "/admin/content/home", { hero: { title: String(f.get("title") || "").trim(), description: String(f.get("description") || "").trim() } }, "Draft saved.");
+          }}>
+            <label>Hero headline<input name="title" placeholder="Everyday UV-C bottle" maxLength={160} /></label>
+            <label>Hero description<input name="description" placeholder="Insulated stainless steel with a rechargeable cap." maxLength={400} /></label>
+            <div className="button-row">
+              <button className="button" disabled={working}>Save draft</button>
+              <button type="button" className="button secondary" disabled={working} onClick={() => change("POST", "/admin/content/home/publish", {}, "Homepage content published.")}>Publish live</button>
+            </div>
+          </form>
+        </section>}
+        {section === "staff" && <>
+          <section className="panel">
+            <h2>Provision staff account</h2>
+            <form className="stack-form" onSubmit={(e) => {
+              e.preventDefault();
+              const f = new FormData(e.currentTarget);
+              void change("POST", "/admin/staff", { name: String(f.get("name") || "").trim(), email: String(f.get("email") || "").trim(), password: String(f.get("password") || ""), role: String(f.get("role") || "staff") }, "Staff account created.");
+              e.currentTarget.reset();
+            }}>
+              <div className="two-columns">
+                <label>Name<input name="name" required maxLength={100} /></label>
+                <label>Email<input name="email" type="email" required maxLength={254} /></label>
+              </div>
+              <div className="two-columns">
+                <label>Password (min 12 chars)<input name="password" type="password" minLength={12} required /></label>
+                <label>Role<select name="role"><option value="staff">Staff</option><option value="super_admin">Super Admin</option></select></label>
+              </div>
+              <button className="button" disabled={working}>Add staff member</button>
+            </form>
+          </section>
+          <section className="panel admin-tools">
+            <h2>Team members</h2>
+            {Array.isArray(result.data) && result.data.length > 0 ? <div className="stack-list">
+              {(result.data as { id: string; name: string; email: string; role: string; blocked: boolean }[]).map((s) => (
+                <div key={s.id} className="cart-row" style={{ justifyContent: "space-between", paddingBlock: "10px" }}>
+                  <div><strong>{s.name}</strong> · {s.email} · {labelStatus(s.role)} {s.blocked ? "· Blocked" : ""}</div>
+                  <button type="button" className="button secondary small" disabled={working} onClick={() => change("PATCH", `/admin/staff/${s.id}`, { blocked: !s.blocked }, `${s.name} updated.`)}>{s.blocked ? "Restore" : "Revoke"}</button>
+                </div>
+              ))}
+            </div> : <p className="muted">No staff accounts found.</p>}
+          </section>
+        </>}
+        {!list && !["dashboard", "analytics", "products", "inventory", "coupons", "reviews", "customers", "content", "staff"].includes(section) && <section className="panel">
           <h2>Workspace controls</h2>
           <ul className="simple-list">{config.tasks.map((task) => <li key={task}>{task}</li>)}</ul>
           <p className="muted">This screen is a scaffold for the staff workflow.</p>

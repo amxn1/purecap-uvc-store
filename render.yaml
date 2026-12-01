@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: purecap-uvc-api
+    runtime: node
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: FRONTEND_ORIGIN
+        value: https://purecap-uvc-store.vercel.app
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: AUTH_CHALLENGE_SECRET
+        generateValue: true
+      - key: AUTH_DELIVERY
+        value: resend
+      - key: EMAIL_FROM
+        value: "PureCap <noreply@purecap.store>"
+      - key: EMAIL_SERVICE_API_KEY
+        sync: false
