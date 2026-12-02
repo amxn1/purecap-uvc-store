@@ -42,7 +42,7 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
         router.push("/admin");
       } else if (mode === "forgot-password") {
         await post("/auth/forgot-password", { email });
-        setMessage("If an account matches that email, a reset message can be sent when email delivery is configured.");
+        setMessage("If an account matches that email, we sent a password reset link to your inbox.");
       } else if (mode === "reset-password") {
         await post("/auth/reset-password", { challengeId: data.get("challengeId"), token: data.get("token"), password });
         setMessage("Password reset. You can sign in now.");
@@ -66,18 +66,21 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
   }
 
   const Icon = challengeId ? MailCheck : mode === "staff" ? ShieldCheck : mode.includes("password") ? KeyRound : UserRound;
+  const hasResetLink = mode === "reset-password" && Boolean(resetChallenge && resetToken);
 
   return <section className="panel form-panel security-form">
     <div className="security-form-intro">
       <span className="workspace-icon" aria-hidden="true"><Icon size={22} strokeWidth={1.65} /></span>
       <h1>{challengeId ? "Check your email" : title}</h1>
-      <p>{challengeId ? "Enter the six-digit code for this sign-in request. Delivery requires a configured email service." : description}</p>
+      <p>{challengeId ? "Enter the six-digit verification code sent to your email." : hasResetLink ? "Enter a new password for your PureCap account." : description}</p>
     </div>
     <form className="stack-form" onSubmit={submit}>
       {challengeId ? <label>Verification code<input name="otp" autoComplete="one-time-code" inputMode="numeric" required pattern="[0-9]{6}" maxLength={6} /></label> : <>
         {mode === "signup" && <label>Name<input name="name" autoComplete="name" maxLength={80} required /></label>}
         {mode !== "reset-password" && <label>Email<input type="email" name="email" autoComplete="email" required /></label>}
-        {mode === "reset-password" && <><label>Challenge ID<input name="challengeId" defaultValue={resetChallenge} required /></label><label>Reset token<input name="token" defaultValue={resetToken} required /></label></>}
+        {mode === "reset-password" && (hasResetLink
+          ? <><input type="hidden" name="challengeId" value={resetChallenge} /><input type="hidden" name="token" value={resetToken} /></>
+          : <><label>Challenge ID<input name="challengeId" defaultValue={resetChallenge} required /></label><label>Reset token<input name="token" defaultValue={resetToken} required /></label></>)}
         {mode !== "forgot-password" && <label>{mode === "reset-password" ? "New password" : "Password"}<input name="password" type="password" minLength={mode === "signup" || mode === "reset-password" ? 8 : undefined} maxLength={72} autoComplete={mode === "signup" || mode === "reset-password" ? "new-password" : "current-password"} required /></label>}
       </>}
       <button className="button" disabled={busy}>

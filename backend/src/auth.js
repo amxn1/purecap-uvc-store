@@ -61,10 +61,25 @@ async function sendCode(config, challenge, secret, toEmail) {
   }
   const isReset = challenge.purpose === "reset-password";
   const subject = isReset ? "Reset your PureCap password" : "Your PureCap verification code";
-  const text = isReset
-    ? `Use this password reset token: ${secret} (Challenge ID: ${challenge.id})`
-    : `Your PureCap verification code is ${secret}. It expires in 10 minutes.`;
-  await sendMail(config, { to: toEmail, subject, text });
+  if (isReset) {
+    const resetUrl = `${config.frontendOrigin}/reset-password?challengeId=${encodeURIComponent(String(challenge.id))}&token=${encodeURIComponent(secret)}`;
+    const text = `Reset your PureCap password (link expires in 15 minutes):\n${resetUrl}`;
+    const html = `<div style="font-family:Poppins,system-ui,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#172a22;">
+      <h2 style="margin:0 0 12px;">Reset your PureCap password</h2>
+      <p style="margin:0 0 20px;line-height:1.5;color:#4b6157;">Click the button below to choose a new password. This link expires in 15 minutes.</p>
+      <a href="${resetUrl}" style="display:inline-block;padding:12px 24px;border-radius:999px;background:#1f3c2f;color:#ffffff;text-decoration:none;font-weight:600;">Reset password</a>
+      <p style="margin:20px 0 0;font-size:12px;color:#4b6157;word-break:break-all;">Or open: <a href="${resetUrl}">${resetUrl}</a></p>
+    </div>`;
+    await sendMail(config, { to: toEmail, subject, text, html });
+    return;
+  }
+  const text = `Your PureCap verification code is ${secret}. It expires in 10 minutes.`;
+  const html = `<div style="font-family:Poppins,system-ui,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#172a22;">
+    <h2 style="margin:0 0 12px;">Your PureCap verification code</h2>
+    <p style="margin:0 0 16px;color:#4b6157;">Enter this 6-digit code in the storefront. It expires in 10 minutes.</p>
+    <p style="margin:0;font-size:28px;font-weight:700;letter-spacing:0.25em;color:#1f3c2f;">${secret}</p>
+  </div>`;
+  await sendMail(config, { to: toEmail, subject, text, html });
 }
 
 function challengeHash(config, id, secret) {
