@@ -116,8 +116,8 @@ export function PureCapBottle3D({
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
-    camera.position.set(0, 0.55, 11.2);
-    camera.lookAt(0, 0.55, 0);
+    camera.position.set(0, 0.2, 11.2);
+    camera.lookAt(0, 0.2, 0);
 
     const renderer = new THREE.WebGLRenderer({
       alpha: true,
@@ -127,6 +127,9 @@ export function PureCapBottle3D({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
+    renderer.domElement.style.width = "100%";
+    renderer.domElement.style.height = "100%";
+    renderer.domElement.style.display = "block";
     host.appendChild(renderer.domElement);
 
     // Studio softbox environment reflections

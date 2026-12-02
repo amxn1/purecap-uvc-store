@@ -324,7 +324,7 @@ export default function SneakerProductHero({
       const k = holding.current ? 0 : 1
       ry(nx * 12 * k)
       rx(-ny * 7 * k)
-      fx(-nx * 14 * k)
+      fx(-nx * 5 * k)
       drift(nx * 8, ny * 6)
     }
     const onLeave = () => {
@@ -853,7 +853,7 @@ export default function SneakerProductHero({
             className="snp-floor"
             ref={floorRef}
             aria-hidden="true"
-            style={use3DBottle ? { translate: "0 14cqw", width: `${38 * bottleScale}%`, left: `${50 - 19 * bottleScale}%`, right: "auto" } : undefined}
+            style={use3DBottle ? { translate: "0 12.2cqw", width: `${38 * bottleScale}%`, left: `${50 - 19 * bottleScale}%`, right: "auto" } : undefined}
           />
           {!use3DBottle && (
             <div className="snp-reflects" ref={reflectWrapRef} aria-hidden="true">
