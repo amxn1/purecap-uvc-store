@@ -9,6 +9,7 @@ type PureCapBottle3DProps = {
   accentColor?: string;
   isActive?: boolean;
   showToggle?: boolean;
+  scale?: number;
   className?: string;
 };
 
@@ -85,18 +86,24 @@ export function PureCapBottle3D({
   accentColor = "#7c5cff",
   isActive = true,
   showToggle = true,
+  scale = 1,
   className,
 }: PureCapBottle3DProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const bodyMatRef = useRef<THREE.MeshPhysicalMaterial | null>(null);
   const capMatRef = useRef<THREE.MeshPhysicalMaterial | null>(null);
   const activeRef = useRef(isActive);
+  const scaleRef = useRef(scale);
   const manualOpenRef = useRef<boolean | null>(true);
   const [capState, setCapState] = useState<"auto" | "open" | "closed">("open");
 
   useEffect(() => {
     activeRef.current = isActive;
   }, [isActive]);
+
+  useEffect(() => {
+    scaleRef.current = scale;
+  }, [scale]);
 
   useEffect(() => {
     if (bodyMatRef.current) bodyMatRef.current.color.set(color);
@@ -109,8 +116,8 @@ export function PureCapBottle3D({
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
-    camera.position.set(0, 0.4, 10.2);
-    camera.lookAt(0, 0.4, 0);
+    camera.position.set(0, 0.55, 11.2);
+    camera.lookAt(0, 0.55, 0);
 
     const renderer = new THREE.WebGLRenderer({
       alpha: true,
@@ -413,6 +420,7 @@ export function PureCapBottle3D({
     let curSpin = Math.PI * 2;
     let curCapTilt = 0.85;
     let curCapTiltZ = -0.28;
+    let curScale = scaleRef.current;
 
     const onPointerDown = (e: PointerEvent) => {
       e.stopPropagation();
@@ -547,8 +555,10 @@ export function PureCapBottle3D({
       curSpin += (targetSpin - curSpin) * 0.14;
       curCapTilt += (targetCapTilt - curCapTilt) * 0.14;
       curCapTiltZ += (targetCapTiltZ - curCapTiltZ) * 0.14;
+      curScale += (scaleRef.current - curScale) * 0.12;
 
-      bottleRoot.position.y = -0.2 + Math.sin(elapsed * 1.5) * 0.04;
+      bottleRoot.scale.setScalar(curScale);
+      bottleRoot.position.y = -1.95 + 1.75 * curScale + Math.sin(elapsed * 1.5) * 0.04;
       bottleRoot.rotation.y = curRotY;
       bottleRoot.rotation.x = curRotX;
 

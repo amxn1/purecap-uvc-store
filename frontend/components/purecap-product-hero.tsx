@@ -70,9 +70,9 @@ export function PureCapProductHero({ product }: { product: Product }) {
   ];
 
   const sizes = [
-    { label: "350 mL", price: Math.max(1999, basePriceInr - 500), rating: 4.5, reviews: 42, stock: 10 },
-    { label: "500 mL", price: basePriceInr, rating: 4.8, reviews: 128, stock: baseVariant?.availableQuantity ?? 12 },
-    { label: "750 mL", price: basePriceInr + 500, rating: 4.7, reviews: 64, stock: 5 },
+    { label: "350 mL", price: Math.max(1999, basePriceInr - 500), rating: 4.5, reviews: 42, stock: 10, scale: 0.78 },
+    { label: "500 mL", price: basePriceInr, rating: 4.8, reviews: 128, stock: baseVariant?.availableQuantity ?? 12, scale: 1.0 },
+    { label: "750 mL", price: basePriceInr + 500, rating: 4.7, reviews: 64, stock: 5, scale: 1.18 },
   ];
 
   return (

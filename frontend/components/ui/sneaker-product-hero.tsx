@@ -74,6 +74,8 @@ export type SneakerSize = {
   reviews?: number
   /** Pairs left. 0 means sold out. */
   stock?: number
+  /** Visual 3D bottle scale for this size/volume (default derived from label or 1). */
+  scale?: number
 }
 
 export type SneakerProductHeroProps = {
@@ -607,6 +609,9 @@ export default function SneakerProductHero({
   }, [viewer])
 
   const tintOf = (vv: SneakerVariant) => vv.tint ?? vv.swatch
+  const activeSizeObj = sizes.find((s) => s.label === size)
+  const mlMatch = parseInt(size, 10)
+  const bottleScale = activeSizeObj?.scale ?? (Number.isFinite(mlMatch) && mlMatch > 100 ? Math.max(0.75, Math.min(1.22, 0.56 + mlMatch / 1250)) : 1)
   const here = avail(active, size)
   const stockTone = here.soldOut ? "out" : here.stock !== undefined && here.stock <= lowStock ? "low" : "ok"
   const stockText =
@@ -844,7 +849,12 @@ export default function SneakerProductHero({
               {vv.name}
             </span>
           ))}
-          <span className="snp-floor" ref={floorRef} aria-hidden="true" style={use3DBottle ? { translate: "0 14cqw" } : undefined} />
+          <span
+            className="snp-floor"
+            ref={floorRef}
+            aria-hidden="true"
+            style={use3DBottle ? { translate: "0 14cqw", width: `${38 * bottleScale}%`, left: `${50 - 19 * bottleScale}%`, right: "auto" } : undefined}
+          />
           {!use3DBottle && (
             <div className="snp-reflects" ref={reflectWrapRef} aria-hidden="true">
               {variants.map((vv, i) => (
@@ -882,6 +892,7 @@ export default function SneakerProductHero({
                         color={vv.bottleColor ?? vv.swatch}
                         isActive={i === active || i === transitionFrom}
                         showToggle={false}
+                        scale={bottleScale}
                       />
                     </div>
                   ))
