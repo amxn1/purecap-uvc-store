@@ -245,11 +245,18 @@ export function customerAuth(config) {
     assertAuthReady(config);
     assertDeliveryReady(config);
     let user;
+    const passwordHash = await bcrypt.hash(input.password, passwordCost);
     try {
       user = await User.create({ email: input.email, name: input.name, accountType: "customer",
-        role: "customer", passwordHash: await bcrypt.hash(input.password, passwordCost) });
+        role: "customer", passwordHash });
     } catch (error) {
       if (error.code !== 11000) throw error;
+      const existing = await User.findOne({ email: input.email, accountType: "customer" });
+      if (existing && !existing.verifiedAt && !existing.blockedAt) {
+        existing.name = input.name;
+        existing.passwordHash = passwordHash;
+        user = await existing.save();
+      }
     }
     const challenge = makeChallenge(config, user, "signup");
     await deliver(config, challenge, user?.email);
