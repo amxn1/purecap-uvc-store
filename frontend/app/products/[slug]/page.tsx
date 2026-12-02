@@ -59,7 +59,7 @@ export default async function ProductPage({ params }: Props) {
       <Link href="/shop">Shop</Link><ChevronRight size={14} aria-hidden="true" />
       <span aria-current="page">{product.title}</span>
     </nav>
-    {slug === "purecap-one" ? <PureCapProductHero product={featuredProduct} /> : <ProductBuy product={featuredProduct} />}
+    {["purecap-one", "purecap-pro", "purecap-mini", "purecap-go"].includes(slug) ? <PureCapProductHero product={featuredProduct} /> : <ProductBuy product={featuredProduct} />}
     <div className="detail-sections">
       <section className="panel commerce-detail-panel">
         <h2><ListChecks size={22} aria-hidden="true" /> Specifications</h2>

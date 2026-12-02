@@ -37,8 +37,8 @@ export default async function Shop({ searchParams }: { searchParams: Promise<Sea
       <form className="filter-bar shop-filters" action="/shop" aria-label="Filter bottles">
         <div className="filter-title"><SlidersHorizontal size={17} aria-hidden="true" /> Filters</div>
         {value("q") && <input type="hidden" name="q" value={value("q")} />}
-        <label>Capacity<select name="capacityMl" defaultValue={value("capacityMl")}><option value="">Any capacity</option><option value="500">500 mL</option><option value="750">750 mL</option></select></label>
-        <label>Color<select name="color" defaultValue={value("color")}><option value="">Any color</option><option value="Forest">Forest</option><option value="Stone">Stone</option></select></label>
+        <label>Capacity<select name="capacityMl" defaultValue={value("capacityMl")}><option value="">Any capacity</option><option value="350">350 mL</option><option value="500">500 mL</option><option value="750">750 mL</option></select></label>
+        <label>Color<select name="color" defaultValue={value("color")}><option value="">Any color</option><option value="Forest">Forest</option><option value="Slate">Slate</option><option value="Yellow">Yellow</option><option value="Rose">Rose</option></select></label>
         <label>Price<select name="maxPricePaise" defaultValue={value("maxPricePaise")}><option value="">Any price</option><option value="250000">Up to ₹2,500</option><option value="300000">Up to ₹3,000</option><option value="400000">Up to ₹4,000</option></select></label>
         <label>Sort<select name="sort" defaultValue={value("sort")}><option value="">Featured</option><option value="price-asc">Price low to high</option><option value="price-desc">Price high to low</option><option value="newest">Newest</option></select></label>
         <div className="shop-filter-actions">

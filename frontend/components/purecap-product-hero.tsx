@@ -4,10 +4,19 @@ import SneakerProductHero, { type SneakerVariant } from "@/components/ui/sneaker
 import { useStore } from "@/components/store-state";
 import type { Product } from "@/lib/catalog";
 
+const EDITION_META: Record<string, { defaultVariant: number; eyebrow: string }> = {
+  "purecap-one": { defaultVariant: 0, eyebrow: "Insulated UV-C Bottle · Everyday Edition" },
+  "purecap-pro": { defaultVariant: 1, eyebrow: "Insulated UV-C Bottle · Pro Edition" },
+  "purecap-mini": { defaultVariant: 2, eyebrow: "Insulated UV-C Bottle · Compact Edition" },
+  "purecap-go": { defaultVariant: 3, eyebrow: "Insulated UV-C Bottle · Commute Edition" },
+};
+
 export function PureCapProductHero({ product }: { product: Product }) {
   const { cart, cartReady, updateQuantity } = useStore();
   const baseVariant = product.variants[0];
   const basePriceInr = Math.round((baseVariant?.pricePaise ?? 299900) / 100);
+  const baseCapacity = baseVariant?.capacityMl ?? 500;
+  const meta = EDITION_META[product.slug] ?? EDITION_META["purecap-one"];
 
   const variants: SneakerVariant[] = [
     {
@@ -23,7 +32,7 @@ export function PureCapProductHero({ product }: { product: Product }) {
         { src: "/images/purecap-cap.webp", label: "Flush button", focus: [0.52, 0.42], zoom: 1.9 },
         { src: "/images/purecap-hero.webp", label: "Matte finish", focus: [0.52, 0.65], zoom: 1.8 },
       ],
-      stock: { "350 mL": 14, "500 mL": baseVariant?.availableQuantity ?? 12, "750 mL": 3 },
+      stock: { "350 mL": 14, "500 mL": baseVariant?.availableQuantity ?? 12, "750 mL": 6 },
     },
     {
       name: "Slate",
@@ -37,7 +46,11 @@ export function PureCapProductHero({ product }: { product: Product }) {
         { src: "/images/purecap-hero.webp", label: "Insulated body", focus: [0.5, 0.55], zoom: 1.6 },
         { src: "/images/purecap-cap.webp", label: "Status indicator", focus: [0.5, 0.4], zoom: 2.0 },
       ],
-      stock: { "350 mL": 9, "500 mL": 7, "750 mL": 0 },
+      stock: {
+        "350 mL": 9,
+        "500 mL": 7,
+        "750 mL": product.slug === "purecap-pro" ? (baseVariant?.availableQuantity ?? 12) : 0,
+      },
     },
     {
       name: "Yellow",
@@ -51,7 +64,11 @@ export function PureCapProductHero({ product }: { product: Product }) {
         { src: "/images/purecap-hero.webp", label: "Base profile", focus: [0.5, 0.78], zoom: 1.7 },
         { src: "/images/purecap-cap.webp", label: "USB-C cap", focus: [0.48, 0.48], zoom: 1.8 },
       ],
-      stock: { "350 mL": 2, "500 mL": 11, "750 mL": 6 },
+      stock: {
+        "350 mL": product.slug === "purecap-mini" ? (baseVariant?.availableQuantity ?? 15) : 2,
+        "500 mL": 11,
+        "750 mL": 6,
+      },
     },
     {
       name: "Rose",
@@ -65,21 +82,29 @@ export function PureCapProductHero({ product }: { product: Product }) {
         { src: "/images/purecap-hero.webp", label: "Rounded shoulder", focus: [0.5, 0.35], zoom: 1.8 },
         { src: "/images/purecap-cap.webp", label: "Seated gasket", focus: [0.52, 0.55], zoom: 1.9 },
       ],
-      stock: { "350 mL": 8, "500 mL": 5, "750 mL": 4 },
+      stock: {
+        "350 mL": 8,
+        "500 mL": product.slug === "purecap-go" ? (baseVariant?.availableQuantity ?? 10) : 5,
+        "750 mL": 4,
+      },
     },
   ];
 
+  const price350 = baseCapacity === 350 ? basePriceInr : Math.max(1999, basePriceInr - (baseCapacity === 750 ? 1000 : 500));
+  const price500 = baseCapacity === 500 ? basePriceInr : baseCapacity === 350 ? basePriceInr + 400 : basePriceInr - 500;
+  const price750 = baseCapacity === 750 ? basePriceInr : baseCapacity === 350 ? basePriceInr + 900 : basePriceInr + 500;
+
   const sizes = [
-    { label: "350 mL", price: Math.max(1999, basePriceInr - 500), rating: 4.5, reviews: 42, stock: 10, scale: 0.78 },
-    { label: "500 mL", price: basePriceInr, rating: 4.8, reviews: 128, stock: baseVariant?.availableQuantity ?? 12, scale: 1.0 },
-    { label: "750 mL", price: basePriceInr + 500, rating: 4.7, reviews: 64, stock: 5, scale: 1.18 },
+    { label: "350 mL", price: price350, rating: 4.5, reviews: 42, stock: 10, scale: 0.78 },
+    { label: "500 mL", price: price500, rating: 4.8, reviews: 128, stock: baseVariant?.availableQuantity ?? 12, scale: 1.0 },
+    { label: "750 mL", price: price750, rating: 4.7, reviews: 64, stock: 5, scale: 1.18 },
   ];
 
   return (
     <SneakerProductHero
       variants={variants}
-      defaultVariant={0}
-      eyebrow="Insulated UV-C Bottle · Everyday Edition"
+      defaultVariant={meta.defaultVariant}
+      eyebrow={meta.eyebrow}
       title={product.title}
       description={product.description}
       sizes={sizes}
@@ -119,4 +144,3 @@ export function PureCapProductHero({ product }: { product: Product }) {
     />
   );
 }
-

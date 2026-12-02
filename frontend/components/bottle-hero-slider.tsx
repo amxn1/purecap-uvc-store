@@ -163,6 +163,13 @@ function easeOutQuad(x: number): number {
   return 1 - (1 - c) * (1 - c);
 }
 
+const HERO_ORDER: Record<string, number> = {
+  "purecap-one": 0,
+  "purecap-pro": 1,
+  "purecap-mini": 2,
+  "purecap-go": 3,
+};
+
 export function BottleHeroSlider({ initialProducts = [] }: { initialProducts?: Product[] }) {
   const { cart, customer } = useStore();
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -170,9 +177,11 @@ export function BottleHeroSlider({ initialProducts = [] }: { initialProducts?: P
   const slides = useMemo<BottleSlide[]>(() => {
     const dbSlides = initialProducts
       .filter((p) => !p.isDemo)
+      .slice()
+      .sort((a, b) => (HERO_ORDER[a.slug] ?? 99) - (HERO_ORDER[b.slug] ?? 99))
       .slice(0, 6)
       .map((p, idx) => {
-        const template = SLIDES[idx % SLIDES.length];
+        const template = SLIDES[HERO_ORDER[p.slug] ?? (idx % SLIDES.length)];
         const v = p.variants[0];
         return {
           id: p.id,
