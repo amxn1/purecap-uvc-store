@@ -66,9 +66,9 @@ async function sendCode(config, challenge, secret, toEmail) {
     const text = `Reset your PureCap password (link expires in 15 minutes):\n${resetUrl}`;
     const html = `<div style="font-family:Poppins,system-ui,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#172a22;">
       <h2 style="margin:0 0 12px;">Reset your PureCap password</h2>
-      <p style="margin:0 0 20px;line-height:1.5;color:#4b6157;">Click the button below to choose a new password. This link expires in 15 minutes.</p>
-      <a href="${resetUrl}" style="display:inline-block;padding:12px 24px;border-radius:999px;background:#1f3c2f;color:#ffffff;text-decoration:none;font-weight:600;">Reset password</a>
-      <p style="margin:20px 0 0;font-size:12px;color:#4b6157;word-break:break-all;">Or open: <a href="${resetUrl}">${resetUrl}</a></p>
+      <p style="margin:0 0 20px;line-height:1.6;color:#4b6157;">Click here to <a href="${resetUrl}" style="color:#1f3c2f;font-weight:600;text-decoration:underline;">reset your PureCap password</a>. This link expires in 15 minutes.</p>
+      <p style="margin:0 0 20px;"><a href="${resetUrl}" style="display:inline-block;padding:12px 24px;border-radius:999px;background:#1f3c2f;color:#ffffff;text-decoration:none;font-weight:600;">Reset password</a></p>
+      <p style="margin:0;font-size:12px;color:#4b6157;">If you did not request a password reset, you can ignore this email.</p>
     </div>`;
     await sendMail(config, { to: toEmail, subject, text, html });
     return;

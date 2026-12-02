@@ -45,7 +45,8 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
         setMessage("If an account matches that email, we sent a password reset link to your inbox.");
       } else if (mode === "reset-password") {
         await post("/auth/reset-password", { challengeId: data.get("challengeId"), token: data.get("token"), password });
-        setMessage("Password reset. You can sign in now.");
+        setMessage("Password updated. Redirecting to sign in…");
+        window.setTimeout(() => router.push("/login"), 1200);
       } else {
         const { data: challenge } = await post<{ challengeId: string }>(`/auth/${mode}`, { email, password, ...(mode === "signup" ? { name: data.get("name") } : {}) });
         setChallengeId(challenge.challengeId);
