@@ -384,18 +384,39 @@ export default function SneakerProductHero({
   const pick = (next: number) => {
     const prev = shown.current
     if (next === prev) return
-    setTransitionFrom(prev)
     setActive(next)
     shown.current = next
     if (avail(next, size).soldOut) setSize(firstFree(next))
-    const refl = reflectRefs.current
-    const rm = prefersReduced()
-    refl.forEach((el) => el && gsap.killTweensOf(el))
-    if (refl[prev]) gsap.to(refl[prev], { autoAlpha: 0, duration: rm ? 0 : 0.25 })
-    if (refl[next]) gsap.to(refl[next], { autoAlpha: REFLECT, duration: rm ? 0 : 0.6, delay: rm ? 0 : 0.45 })
     const reduce = prefersReduced()
-    const shoes = shoeRefs.current
     const words = wordRefs.current
+    if (use3DBottle) {
+      setThumbSet(next)
+      const stageWrap = shoeRefs.current[0]
+      if (stageWrap && !reduce) {
+        gsap.killTweensOf(stageWrap)
+        gsap.fromTo(stageWrap, { y: 14, scale: 0.96 }, { y: 0, scale: 1, duration: 0.26, ease: "power2.out" })
+      }
+      words.forEach((el, i) => {
+        if (!el) return
+        gsap.killTweensOf(el)
+        if (i !== prev && i !== next) gsap.set(el, { autoAlpha: 0, yPercent: 0 })
+      })
+      if (reduce) {
+        if (words[prev]) gsap.set(words[prev], { autoAlpha: 0, yPercent: 0 })
+        if (words[next]) gsap.set(words[next], { autoAlpha: 1, yPercent: 0 })
+      } else {
+        if (words[prev]) gsap.to(words[prev], { yPercent: -50, autoAlpha: 0, duration: 0.22, ease: "power2.in" })
+        if (words[next]) gsap.fromTo(words[next], { yPercent: 50, autoAlpha: 0 }, { yPercent: 0, autoAlpha: 1, duration: 0.28, ease: "power2.out" })
+      }
+      return
+    }
+    setTransitionFrom(prev)
+    const refl = reflectRefs.current
+    const rm = reduce
+    refl.forEach((el) => el && gsap.killTweensOf(el))
+    if (refl[prev]) gsap.to(refl[prev], { autoAlpha: 0, duration: rm ? 0 : 0.2 })
+    if (refl[next]) gsap.to(refl[next], { autoAlpha: REFLECT, duration: rm ? 0 : 0.4, delay: rm ? 0 : 0.2 })
+    const shoes = shoeRefs.current
     ;[shoes, words].forEach((list) =>
       list.forEach((el, i) => {
         if (!el) return
@@ -412,14 +433,12 @@ export default function SneakerProductHero({
       setThumbSet(next)
       return
     }
-    // From the reference: a ~0.4 s swap, the old shoe lifting out the top as
-    // the new one rises from below, about 1.3 shoe-heights of travel.
     if (shoes[prev]) {
       gsap.to(shoes[prev], {
         yPercent: -130,
         rotation: -7,
         autoAlpha: 0,
-        duration: 0.45,
+        duration: 0.35,
         ease: "power2.in",
         onComplete: () => setTransitionFrom((cur) => (cur === prev ? null : cur)),
       })
@@ -430,24 +449,12 @@ export default function SneakerProductHero({
       gsap.fromTo(
         shoes[next],
         { yPercent: 130, rotation: 9, autoAlpha: 0 },
-        { yPercent: 0, rotation: 0, autoAlpha: 1, duration: 0.7, ease: "back.out(1.3)", delay: 0.06 },
+        { yPercent: 0, rotation: 0, autoAlpha: 1, duration: 0.45, ease: "back.out(1.2)", delay: 0.04 },
       )
-    sweep(0.55)
-    if (words[prev]) gsap.to(words[prev], { yPercent: -70, autoAlpha: 0, duration: 0.55, ease: "power2.in" })
-    if (words[next]) gsap.fromTo(words[next], { yPercent: 70, autoAlpha: 0 }, { yPercent: 0, autoAlpha: 1, duration: 0.9, ease: "power3.out", delay: 0.1 })
-    const thumbs = thumbsRef.current
-    if (thumbs)
-      gsap.to(thumbs, {
-        autoAlpha: 0,
-        x: -8,
-        duration: 0.16,
-        ease: "power1.in",
-        onComplete: () => {
-          setThumbSet(next)
-          gsap.fromTo(thumbs, { autoAlpha: 0, x: 8 }, { autoAlpha: 1, x: 0, duration: 0.3, ease: "power2.out" })
-        },
-      })
-    else setThumbSet(next)
+    sweep(0.35)
+    if (words[prev]) gsap.to(words[prev], { yPercent: -70, autoAlpha: 0, duration: 0.35, ease: "power2.in" })
+    if (words[next]) gsap.fromTo(words[next], { yPercent: 70, autoAlpha: 0 }, { yPercent: 0, autoAlpha: 1, duration: 0.45, ease: "power3.out", delay: 0.05 })
+    setThumbSet(next)
   }
 
   const like = () => {
@@ -492,14 +499,9 @@ export default function SneakerProductHero({
 
   const addToCart = () => {
     if (cart !== "idle" || avail(shown.current, size).soldOut) return
-    const reduce = prefersReduced()
-    const later = (ms: number, fn: () => void) => cartTimers.current.push(window.setTimeout(fn, ms))
-    setCart(reduce ? "done" : "busy")
-    later(reduce ? 0 : 650, () => {
-      setCart("done")
-      showToast()
-    })
-    later(reduce ? 1600 : 2100, () => setCart("idle"))
+    setCart("done")
+    showToast()
+    cartTimers.current.push(window.setTimeout(() => setCart("idle"), 1100))
   }
 
   const showToast = () => {
@@ -635,7 +637,7 @@ export default function SneakerProductHero({
 :where(.snp-root) :where(*,*::before,*::after){box-sizing:border-box}
 :where(.snp-root) :where(button){font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer}
 .snp-root img{max-width:none;display:block}
-.snp-bg{position:absolute;inset:0;z-index:-1;opacity:0;transition:opacity .8s ease;pointer-events:none;
+.snp-bg{position:absolute;inset:0;z-index:-1;opacity:0;transition:opacity .3s ease;pointer-events:none;
   background:radial-gradient(var(--snp-gs,48% 62%) at calc(50% + var(--mx,0%)) calc(var(--snp-gy,52%) + var(--my,0%)),color-mix(in oklab,var(--t) 42%,transparent),transparent 72%),
     color-mix(in oklab,var(--t) 15%,color-mix(in oklab,var(--color-foreground) 4%,var(--color-background)))}
 .snp-bg[data-on="true"]{opacity:1}
@@ -875,27 +877,22 @@ export default function SneakerProductHero({
           <div className="snp-float" ref={floatRef}>
             <div className="snp-tilt" ref={tiltRef}>
               {use3DBottle
-                ? variants.map((vv, i) => (
+                ? (
                     <div
-                      key={i}
                       ref={(el) => {
-                        shoeRefs.current[i] = el
+                        shoeRefs.current[0] = el
                       }}
                       className="snp-shoe-3d"
-                      aria-hidden={i === active ? undefined : true}
-                      style={{
-                        visibility: i === active || i === transitionFrom ? "visible" : "hidden",
-                        pointerEvents: i === active ? "auto" : "none",
-                      }}
+                      style={{ pointerEvents: "auto" }}
                     >
                       <PureCapBottle3D
-                        color={vv.bottleColor ?? vv.swatch}
-                        isActive={i === active || i === transitionFrom}
+                        color={variants[active]?.bottleColor ?? variants[active]?.swatch ?? "#2d4c37"}
+                        isActive={true}
                         showToggle={false}
                         scale={bottleScale}
                       />
                     </div>
-                  ))
+                  )
                 : variants.map((vv, i) => (
                     <img
                       key={i}

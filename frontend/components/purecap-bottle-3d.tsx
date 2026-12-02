@@ -92,6 +92,7 @@ export function PureCapBottle3D({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const bodyMatRef = useRef<THREE.MeshPhysicalMaterial | null>(null);
   const capMatRef = useRef<THREE.MeshPhysicalMaterial | null>(null);
+  const targetColorRef = useRef(new THREE.Color(color));
   const activeRef = useRef(isActive);
   const scaleRef = useRef(scale);
   const manualOpenRef = useRef<boolean | null>(true);
@@ -106,8 +107,7 @@ export function PureCapBottle3D({
   }, [scale]);
 
   useEffect(() => {
-    if (bodyMatRef.current) bodyMatRef.current.color.set(color);
-    if (capMatRef.current) capMatRef.current.color.set(color);
+    targetColorRef.current.set(color);
   }, [color]);
 
   useEffect(() => {
@@ -124,7 +124,7 @@ export function PureCapBottle3D({
       antialias: true,
       powerPreference: "high-performance",
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
     renderer.domElement.style.width = "100%";
@@ -381,13 +381,11 @@ export function PureCapBottle3D({
       color: 0xe0f2fe,
       emissive: new THREE.Color(accentColor),
       emissiveIntensity: 0.35,
-      roughness: 0.06,
+      roughness: 0.08,
       metalness: 0.05,
-      transmission: 0.78,
-      ior: 1.46,
-      thickness: 0.25,
+      clearcoat: 0.45,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.65,
     });
     const quartzMesh = new THREE.Mesh(quartzGeo, quartzMat);
     quartzMesh.position.y = -0.265;
@@ -552,13 +550,15 @@ export function PureCapBottle3D({
         targetRotX = 0.1 + Math.sin(elapsed * 0.4) * 0.03;
       }
 
-      curRotY += (targetRotY - curRotY) * 0.12;
-      curRotX += (targetRotX - curRotX) * 0.12;
-      curLift += (targetLift - curLift) * 0.14;
-      curSpin += (targetSpin - curSpin) * 0.14;
-      curCapTilt += (targetCapTilt - curCapTilt) * 0.14;
-      curCapTiltZ += (targetCapTiltZ - curCapTiltZ) * 0.14;
-      curScale += (scaleRef.current - curScale) * 0.12;
+      curRotY += (targetRotY - curRotY) * 0.24;
+      curRotX += (targetRotX - curRotX) * 0.24;
+      curLift += (targetLift - curLift) * 0.26;
+      curSpin += (targetSpin - curSpin) * 0.26;
+      curCapTilt += (targetCapTilt - curCapTilt) * 0.26;
+      curCapTiltZ += (targetCapTiltZ - curCapTiltZ) * 0.26;
+      curScale += (scaleRef.current - curScale) * 0.22;
+      bodyMat.color.lerp(targetColorRef.current, 0.22);
+      capMat.color.lerp(targetColorRef.current, 0.22);
 
       bottleRoot.scale.setScalar(curScale);
       bottleRoot.position.y = -1.95 + 1.75 * curScale + Math.sin(elapsed * 1.5) * 0.04;

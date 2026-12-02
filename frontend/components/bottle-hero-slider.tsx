@@ -320,7 +320,7 @@ export function BottleHeroSlider({ initialProducts = [] }: { initialProducts?: P
       const keys: LayerKey[] = ["word", "shadow", "bottle", "fruit", "corner"];
 
       const start = performance.now();
-      const duration = 970;
+      const duration = 520;
 
       const tick = (now: number) => {
         const t = (now - start) / duration;
