@@ -708,7 +708,7 @@ export default function SneakerProductHero({
 .snp-swatch[aria-pressed="true"]{box-shadow:inset 0 0 0 max(3px,.3cqw) var(--sw),inset 0 0 0 max(6px,.65cqw) var(--color-background),
   inset 0 0 0 20cqw var(--sw)}
 .snp-actions{position:relative;display:flex;align-items:center;gap:3.6cqw;margin-top:4.2cqw}
-.snp-cta{height:max(40px,4.4cqw);padding:0 2cqw;background:var(--color-foreground);color:var(--color-background);
+.snp-cta{height:max(40px,4.4cqw);padding:0 2cqw;border-radius:999px;background:var(--color-foreground);color:var(--color-background);
   font-weight:600;font-size:max(11px,1.15cqw);letter-spacing:.02em;white-space:nowrap;transition:transform .15s}
 .snp-cta:active{transform:scale(.96)}
 .snp-cta{position:relative;display:grid;place-items:center;min-width:max(150px,11.6cqw);overflow:hidden;transition:transform .15s,background .35s}

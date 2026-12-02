@@ -9,7 +9,7 @@ import { StoreProvider, useStore } from "./store-state";
 import { Subscribe } from "./subscribe";
 
 export function Wordmark() {
-  return <Link className="wordmark" href="/" aria-label="PureCap home"><span className="wordmark-icon" aria-hidden="true">∿</span>purecap<span className="wordmark-dot">.</span></Link>;
+  return <Link className="wordmark" href="/" aria-label="PureCap home">PureCap</Link>;
 }
 
 const navigation = [{ href: "/shop", label: "Shop" }, { href: "/how-it-works", label: "How it works" }, { href: "/care", label: "Care & support" }];
@@ -17,7 +17,7 @@ const navigation = [{ href: "/shop", label: "Shop" }, { href: "/how-it-works", l
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const isFullViewport = pathname === "/" || pathname.startsWith("/admin");
-  return <StoreProvider><a className="skip-link" href="#main">Skip to content</a>{isFullViewport ? children : <><Header /><main id="main">{children}</main><Footer /></>}</StoreProvider>;
+  return <StoreProvider><a className="skip-link" href="#main">Skip to content</a>{isFullViewport ? children : <><div className="site-ambient-orbs" aria-hidden="true"><span className="ambient-orb ambient-orb-1" /><span className="ambient-orb ambient-orb-2" /><span className="ambient-orb ambient-orb-3" /></div><Header /><main id="main">{children}</main><Footer /></>}</StoreProvider>;
 }
 
 function Header() {
@@ -32,7 +32,7 @@ function Header() {
       menuToggle.current?.focus();
     }
   }}>
-    <div className="topline">India storefront preview</div>
+    <div className="topline">PureCap Studio · UV-C Insulated Hydration</div>
     <div className="nav container">
       <button ref={menuToggle} type="button" className="icon-btn nav-toggle" aria-expanded={menu} aria-controls="site-navigation" aria-label={menu ? "Close menu" : "Open menu"} onClick={() => setMenu(!menu)}>{menu ? <X /> : <Menu />}</button>
       <Wordmark />

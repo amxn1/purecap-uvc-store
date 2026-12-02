@@ -30,6 +30,7 @@ export default async function Shop({ searchParams }: { searchParams: Promise<Sea
       <Link href="/">Home</Link><ChevronRight size={14} aria-hidden="true" /><span aria-current="page">Shop</span>
     </nav>
     <header className="shop-heading">
+      <p className="eyebrow">PureCap Studio Collection</p>
       <h1>The collection</h1>
       <p>Insulated bottles with a rechargeable UV-C cap for already potable water.</p>
     </header>
@@ -54,7 +55,7 @@ export default async function Shop({ searchParams }: { searchParams: Promise<Sea
             const path = `/products/${product.slug}`;
             return <article className="catalog-card" key={product.id}>
               <Link href={path} className="catalog-media" tabIndex={-1} aria-hidden="true">
-                <ProductVisual src={product.gallery[0]?.url} alt={product.gallery[0]?.alt} color={variant?.colorCode} />
+                <ProductVisual src={product.gallery[0]?.url} alt={product.gallery[0]?.alt} color={variant?.colorCode} backdrop={product.backdropColor} title={product.title} studioBottle={true} />
               </Link>
               <div className="catalog-info">
                 <div className="catalog-copy">

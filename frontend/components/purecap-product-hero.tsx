@@ -117,7 +117,7 @@ export function PureCapProductHero({ product }: { product: Product }) {
       likeColor="#213c2b"
       use3DBottle={true}
       height="calc(100svh - 110px)"
-      style={{ borderRadius: "24px", border: "1px solid var(--line)" }}
+      style={{ borderRadius: "28px", border: "1px solid rgba(255, 255, 255, 0.85)", boxShadow: "var(--shadow-md)" }}
       onAddToCart={({ variant, size, price }) => {
         if (!baseVariant || !cartReady) return;
         const capacityMl = parseInt(size, 10) || baseVariant.capacityMl;

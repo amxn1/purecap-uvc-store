@@ -58,7 +58,7 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
           </fieldset>
           <Link href="/cart" className="text-link">Back to cart</Link>
         </section> : <section className="panel cart-items" aria-label="Cart items">{cart.map((item) => <article className="cart-row" key={item.variantId}>
-          <ProductVisual color={item.colorCode} src={item.isDemo ? "/images/purecap-hero.webp" : undefined} />
+          <ProductVisual color={item.colorCode} studioBottle={true} />
           <div><h3><Link href={`/products/${item.slug}`}>{item.title}</Link></h3><p>{item.capacityMl} mL · {item.color}{item.isDemo && " · Preview"}</p><button className="text-link bare" onClick={() => updateQuantity(item, 0)}>Remove</button></div>
           <div className="qty"><button aria-label={`Decrease ${item.title} quantity`} onClick={() => updateQuantity(item, item.quantity - 1)}><Minus size={14} /></button><output aria-label="Quantity">{item.quantity}</output><button aria-label={`Increase ${item.title} quantity`} disabled={item.quantity >= item.limit} onClick={() => updateQuantity(item, item.quantity + 1)}><Plus size={14} /></button></div>
           <strong>{money(item.quantity * item.pricePaise, item.currency)}</strong>

@@ -2,31 +2,31 @@
   position: sticky;
   z-index: 6;
   top: 0;
-  background: rgba(246, 245, 239, 0.98);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border-color: #e5e4d8;
-  box-shadow: 0 2px 12px rgba(21, 43, 31, 0.05);
+  background: rgba(239, 244, 241, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-color: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 8px 26px rgba(21, 43, 35, 0.06);
 }
 
 .header .topline {
   padding-block: 6px;
-  background: #172e23;
-  color: #e4ecdf;
+  background: #183026;
+  color: #dce8df;
   font-size: 11px;
-  letter-spacing: .045em;
+  letter-spacing: .055em;
 }
 
 .header .nav { height: 70px; }
 .header .nav-links { gap: clamp(12px, 2.7vw, 34px); }
 .header .nav-links a {
-  padding: 8px 11px;
-  border-radius: 20px;
-  color: #32463a;
+  padding: 8px 14px;
+  border-radius: 999px;
+  color: #243f33;
   transition: background .18s ease, color .18s ease;
 }
 .header .nav-links a:hover, .header .nav-links a[aria-current="page"] {
-  background: #e5ede0;
+  background: rgba(155, 184, 159, 0.34);
   color: #132c20;
   text-decoration: none;
 }
@@ -210,10 +210,10 @@
 .store-testimonials blockquote { margin: 0 0 12px; }
 .store-testimonials figcaption { color: var(--muted); }
 
-.footer { background: linear-gradient(125deg, #183024, #14271e); padding-top: clamp(28px, 4vw, 52px); }
-.footer-grid h2 { color: #f1f5ec; }
+.footer { background: linear-gradient(135deg, #1b3329 0%, #243d44 100%); padding-top: clamp(28px, 4vw, 52px); }
+.footer-grid h2 { color: #ffffff; }
 .footer .inline-input input { border-color: transparent; }
-.footer .subscribe button:hover { background: #f0ead8; }
+.footer .subscribe button:hover { background: #b4d0b8; }
 
 @media (max-width: 970px) {
   .store-hero { min-height: 410px; }

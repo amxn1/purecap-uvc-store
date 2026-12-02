@@ -81,7 +81,7 @@ export default async function ProductPage({ params }: Props) {
       <h2>Related products</h2>
       <ul>{related.map((item) => <li key={item.id}>
         <Link href={`/products/${item.slug}`}>
-          <ProductVisual src={item.gallery[0]?.url} color={item.variants?.[0]?.colorCode} />
+          <ProductVisual src={item.gallery[0]?.url} color={item.variants?.[0]?.colorCode} backdrop={item.backdropColor} title={item.title} studioBottle={true} />
           <span>{item.title} <ArrowRight size={16} aria-hidden="true" /></span>
         </Link>
       </li>)}</ul>
