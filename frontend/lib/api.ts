@@ -8,15 +8,29 @@ export class ApiError extends Error {
 
 type Options = RequestInit & { token?: string; next?: { revalidate: number } };
 
+function withApiSuffix(baseUrl: string) {
+  const clean = baseUrl.replace(/\/$/, "");
+  return clean.endsWith("/api") ? clean : `${clean}/api`;
+}
+
+function apiBaseUrl() {
+  const publicBase = process.env.NEXT_PUBLIC_API_BASE_URL;
+  if (publicBase) return publicBase.replace(/\/$/, "");
+  if (typeof window !== "undefined") return "/api";
+  const internal = process.env.BACKEND_API_URL || process.env.NEXT_PUBLIC_SITE_URL;
+  if (internal) return withApiSuffix(internal);
+  return "http://localhost:5000/api";
+}
+
 async function request(path: string, options: Options) {
   const { token, ...init } = options;
   const headers = new Headers(init.headers);
   if (init.body) headers.set("Content-Type", "application/json");
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  const endpoint = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:5000/api";
+  const endpoint = apiBaseUrl();
   let response: Response;
   try {
-    response = await fetch(`${endpoint.replace(/\/$/, "")}${path}`, { ...init, headers, credentials: "include" });
+    response = await fetch(`${endpoint}${path}`, { ...init, headers, credentials: "include" });
   } catch {
     throw new ApiError("The store service is unavailable. Try again after the API is running.", 0);
   }

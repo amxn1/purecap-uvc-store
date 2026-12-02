@@ -2,10 +2,11 @@
   position: sticky;
   z-index: 6;
   top: 0;
-  background: rgba(255, 253, 248, 0.88);
+  background: rgba(246, 245, 239, 0.98);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border-color: #e5e4d8;
+  box-shadow: 0 2px 12px rgba(21, 43, 31, 0.05);
 }
 
 .header .topline {

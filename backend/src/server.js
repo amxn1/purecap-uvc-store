@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { createApp } from "./app.js";
 import { getConfig } from "./config.js";
+import { ensureDbConnection } from "./db.js";
 
 const config = getConfig();
 mongoose.set("bufferCommands", false);
@@ -11,7 +12,7 @@ const server = app.listen(config.port, () => {
 
 if (config.mongoUri) {
   try {
-    await mongoose.connect(config.mongoUri, { serverSelectionTimeoutMS: 5_000 });
+    await ensureDbConnection(config.mongoUri);
     console.info("MongoDB is connected.");
   } catch (error) {
     console.error("MongoDB did not connect. Database operations are unavailable.", { errorType: error.name });

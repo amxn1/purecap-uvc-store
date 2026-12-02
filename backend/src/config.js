@@ -9,7 +9,7 @@ export function getConfig(env = process.env) {
   const pinPrefixes = (env.SERVICEABLE_PIN_PREFIXES || "").split(",")
     .map((prefix) => prefix.trim()).filter(Boolean);
   const port = integer(env.PORT, 5000);
-  const trustProxyHops = integer(env.TRUST_PROXY_HOPS, 0);
+  const trustProxyHops = integer(env.TRUST_PROXY_HOPS, env.VERCEL ? 1 : 0);
   if (!Number.isSafeInteger(shippingFeePaise) || shippingFeePaise < 0 ||
       pinPrefixes.some((prefix) => !/^\d{1,6}$/.test(prefix)) ||
       !Number.isInteger(port) || port < 1 || port > 65535 ||

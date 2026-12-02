@@ -9,6 +9,7 @@ import { analyticsHandlers } from "./analytics.js";
 import { catalogHandlers } from "./catalog.js";
 import { getConfig } from "./config.js";
 import { customerCommerce } from "./customer.js";
+import { ensureDbConnection } from "./db.js";
 import { ApiError, handleError, objectId, paymentsDisabled, requestId, requestLogger, send, slug, unavailable } from "./http.js";
 import { orderHandlers } from "./orders.js";
 import { publicExtrasHandlers } from "./public-extras.js";
@@ -96,6 +97,16 @@ export function createApp(config = getConfig()) {
   }), express.json({ limit: "64kb" }), cookieParser());
 
   const router = Router();
+  router.use(async (req, _res, next) => {
+    if (req.path !== "/health" && config.mongoUri) {
+      try {
+        await ensureDbConnection(config.mongoUri);
+      } catch (error) {
+        console.error("MongoDB did not connect. Database operations are unavailable.", { errorType: error.name });
+      }
+    }
+    next();
+  });
   const catalog = catalogHandlers(config);
   const extras = publicExtrasHandlers(config);
   const orders = orderHandlers(config);
