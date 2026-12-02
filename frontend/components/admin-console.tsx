@@ -392,7 +392,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                 <label>Email<input name="email" type="email" required maxLength={254} /></label>
               </div>
               <div className="two-columns">
-                <label>Password (min 12 chars)<input name="password" type="password" minLength={12} required /></label>
+                <label>Password (min 8 chars)<input name="password" type="password" minLength={8} required /></label>
                 <label>Role<select name="role"><option value="staff">Staff</option><option value="super_admin">Super Admin</option></select></label>
               </div>
               <button className="button" disabled={working}>Add staff member</button>

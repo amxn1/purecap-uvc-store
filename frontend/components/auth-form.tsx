@@ -78,7 +78,7 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
         {mode === "signup" && <label>Name<input name="name" autoComplete="name" maxLength={80} required /></label>}
         {mode !== "reset-password" && <label>Email<input type="email" name="email" autoComplete="email" required /></label>}
         {mode === "reset-password" && <><label>Challenge ID<input name="challengeId" defaultValue={resetChallenge} required /></label><label>Reset token<input name="token" defaultValue={resetToken} required /></label></>}
-        {mode !== "forgot-password" && <label>{mode === "reset-password" ? "New password" : "Password"}<input name="password" type="password" minLength={mode === "signup" || mode === "reset-password" ? 12 : undefined} maxLength={72} autoComplete={mode === "signup" || mode === "reset-password" ? "new-password" : "current-password"} required /></label>}
+        {mode !== "forgot-password" && <label>{mode === "reset-password" ? "New password" : "Password"}<input name="password" type="password" minLength={mode === "signup" || mode === "reset-password" ? 8 : undefined} maxLength={72} autoComplete={mode === "signup" || mode === "reset-password" ? "new-password" : "current-password"} required /></label>}
       </>}
       <button className="button" disabled={busy}>
         {busy ? "Please wait…" : challengeId ? "Verify code" : mode === "forgot-password" ? "Send reset link" : title}

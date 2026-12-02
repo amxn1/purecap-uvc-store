@@ -106,8 +106,8 @@ try {
   if (!config.mongoUri) throw new Error("Set MONGODB_URI to your development database.");
   if (adminEmail || adminPassword) {
     if (!z.string().email().max(254).safeParse(adminEmail).success ||
-        !adminPassword || adminPassword.length < 12 || Buffer.byteLength(adminPassword, "utf8") > 72) {
-      throw new Error("Provide a valid seed admin email and a password with at least 12 characters and at most 72 UTF-8 bytes.");
+        !adminPassword || adminPassword.length < 8 || Buffer.byteLength(adminPassword, "utf8") > 72) {
+      throw new Error("Provide a valid seed admin email and a password with at least 8 characters and at most 72 UTF-8 bytes.");
     }
   }
 

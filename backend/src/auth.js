@@ -18,7 +18,7 @@ const maximumAttempts = 5;
 const passwordCost = 12;
 const dummyHash = bcrypt.hash(randomBytes(32).toString("hex"), passwordCost);
 const email = z.string().trim().toLowerCase().email().max(254);
-const password = z.string().min(12).max(72)
+const password = z.string().min(8).max(72)
   .refine((value) => Buffer.byteLength(value, "utf8") <= 72, "Use at most 72 password bytes.");
 const credentials = z.object({ email, password }).strict();
 const signup = credentials.extend({ name: z.string().trim().min(1).max(100) });

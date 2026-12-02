@@ -55,7 +55,7 @@ const homeSchema = z.object({
 const staffCreate = z.object({
   name: z.string().trim().min(1).max(100),
   email: z.string().trim().toLowerCase().email().max(254),
-  password: z.string().min(12).max(72),
+  password: z.string().min(8).max(72),
   role: z.enum(["staff", "super_admin"]).default("staff"),
   permissions: z.array(z.string().trim().max(50)).default(["orders:read", "catalog:read", "inventory:read"]),
 }).strict();
