@@ -266,10 +266,12 @@ export default function SneakerProductHero({
 
   // Only the shoe and word on show are visible at first.
   React.useLayoutEffect(() => {
-    shoeRefs.current.forEach((el, i) => el && gsap.set(el, { yPercent: 0, rotation: 0, autoAlpha: i === shown.current ? 1 : 0 }))
+    shoeRefs.current.forEach(
+      (el, i) => el && gsap.set(el, { yPercent: 0, rotation: 0, autoAlpha: use3DBottle ? 1 : i === shown.current ? 1 : 0 }),
+    )
     wordRefs.current.forEach((el, i) => el && gsap.set(el, { yPercent: 0, autoAlpha: i === shown.current ? 1 : 0 }))
     reflectRefs.current.forEach((el, i) => el && gsap.set(el, { autoAlpha: i === shown.current ? REFLECT : 0 }))
-  }, [count])
+  }, [count, use3DBottle])
 
   // A slow float while the section is on screen.
   React.useEffect(() => {
@@ -417,13 +419,13 @@ export default function SneakerProductHero({
     if (refl[prev]) gsap.to(refl[prev], { autoAlpha: 0, duration: rm ? 0 : 0.2 })
     if (refl[next]) gsap.to(refl[next], { autoAlpha: REFLECT, duration: rm ? 0 : 0.4, delay: rm ? 0 : 0.2 })
     const shoes = shoeRefs.current
-    ;[shoes, words].forEach((list) =>
-      list.forEach((el, i) => {
-        if (!el) return
-        gsap.killTweensOf(el)
-        if (i !== prev && i !== next) gsap.set(el, { autoAlpha: 0, yPercent: 0, rotation: 0 })
-      }),
-    )
+      ;[shoes, words].forEach((list) =>
+        list.forEach((el, i) => {
+          if (!el) return
+          gsap.killTweensOf(el)
+          if (i !== prev && i !== next) gsap.set(el, { autoAlpha: 0, yPercent: 0, rotation: 0 })
+        }),
+      )
     if (reduce) {
       ;[shoes, words].forEach((list) => {
         if (list[prev]) gsap.set(list[prev], { autoAlpha: 0, yPercent: 0, rotation: 0 })
@@ -878,35 +880,35 @@ export default function SneakerProductHero({
             <div className="snp-tilt" ref={tiltRef}>
               {use3DBottle
                 ? (
-                    <div
-                      ref={(el) => {
-                        shoeRefs.current[0] = el
-                      }}
-                      className="snp-shoe-3d"
-                      style={{ pointerEvents: "auto" }}
-                    >
-                      <PureCapBottle3D
-                        color={variants[active]?.bottleColor ?? variants[active]?.swatch ?? "#2d4c37"}
-                        isActive={true}
-                        showToggle={false}
-                        scale={bottleScale}
-                      />
-                    </div>
-                  )
-                : variants.map((vv, i) => (
-                    <img
-                      key={i}
-                      ref={(el) => {
-                        shoeRefs.current[i] = el
-                      }}
-                      className="snp-shoe"
-                      src={vv.src}
-                      alt={i === active ? `${title} in ${vv.name}` : ""}
-                      aria-hidden={i === active ? undefined : true}
-                      draggable={false}
-                      style={{ visibility: i === active ? "visible" : "hidden" }}
+                  <div
+                    ref={(el) => {
+                      shoeRefs.current[0] = el
+                    }}
+                    className="snp-shoe-3d"
+                    style={{ pointerEvents: "auto" }}
+                  >
+                    <PureCapBottle3D
+                      color={variants[active]?.bottleColor ?? variants[active]?.swatch ?? "#2d4c37"}
+                      isActive={true}
+                      showToggle={false}
+                      scale={bottleScale}
                     />
-                  ))}
+                  </div>
+                )
+                : variants.map((vv, i) => (
+                  <img
+                    key={i}
+                    ref={(el) => {
+                      shoeRefs.current[i] = el
+                    }}
+                    className="snp-shoe"
+                    src={vv.src}
+                    alt={i === active ? `${title} in ${vv.name}` : ""}
+                    aria-hidden={i === active ? undefined : true}
+                    draggable={false}
+                    style={{ visibility: i === active ? "visible" : "hidden" }}
+                  />
+                ))}
               {!use3DBottle && (
                 <span
                   className="snp-shoe snp-sheen"
