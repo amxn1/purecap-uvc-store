@@ -8,6 +8,7 @@ type PureCapBottle3DProps = {
   color: string;
   accentColor?: string;
   isActive?: boolean;
+  showToggle?: boolean;
   className?: string;
 };
 
@@ -83,6 +84,7 @@ export function PureCapBottle3D({
   color,
   accentColor = "#7c5cff",
   isActive = true,
+  showToggle = true,
   className,
 }: PureCapBottle3DProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -464,11 +466,13 @@ export function PureCapBottle3D({
     };
 
     let raf = 0;
+    let initialRendered = false;
     const startTime = performance.now();
 
     const animate = (now: number) => {
       raf = requestAnimationFrame(animate);
-      if (!activeRef.current) return;
+      if (!activeRef.current && initialRendered) return;
+      initialRendered = true;
 
       const elapsed = (now - startTime) / 1000;
 
@@ -598,38 +602,40 @@ export function PureCapBottle3D({
           position: "relative",
         }}
       />
-      <button
-        type="button"
-        onPointerDown={(e) => e.stopPropagation()}
-        onPointerUp={(e) => e.stopPropagation()}
-        onClick={(e) => {
-          e.stopPropagation();
-          const nextOpen = manualOpenRef.current === null ? true : !manualOpenRef.current;
-          manualOpenRef.current = nextOpen;
-          setCapState(nextOpen ? "open" : "closed");
-        }}
-        style={{
-          position: "absolute",
-          left: "50%",
-          bottom: "calc(-28 * var(--u))",
-          transform: "translateX(-50%)",
-          padding: "calc(7 * var(--u)) calc(14 * var(--u))",
-          borderRadius: "999px",
-          background: "rgba(255, 255, 255, 0.16)",
-          border: "1px solid rgba(255, 255, 255, 0.36)",
-          backdropFilter: "blur(8px)",
-          color: "#ffffff",
-          fontSize: "max(11px, calc(13 * var(--u)))",
-          fontWeight: 500,
-          letterSpacing: "0.04em",
-          whiteSpace: "nowrap",
-          cursor: "pointer",
-          pointerEvents: "auto",
-          textShadow: "0 1px 4px rgba(0, 0, 0, 0.2)",
-        }}
-      >
-        {capState === "open" ? "Close Cap" : "Drag 360° · Open UV-C Cap"}
-      </button>
+      {showToggle && (
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            const nextOpen = manualOpenRef.current === null ? true : !manualOpenRef.current;
+            manualOpenRef.current = nextOpen;
+            setCapState(nextOpen ? "open" : "closed");
+          }}
+          style={{
+            position: "absolute",
+            left: "50%",
+            bottom: "calc(-28 * var(--u))",
+            transform: "translateX(-50%)",
+            padding: "calc(7 * var(--u)) calc(14 * var(--u))",
+            borderRadius: "999px",
+            background: "rgba(255, 255, 255, 0.16)",
+            border: "1px solid rgba(255, 255, 255, 0.36)",
+            backdropFilter: "blur(8px)",
+            color: "#ffffff",
+            fontSize: "max(11px, calc(13 * var(--u)))",
+            fontWeight: 500,
+            letterSpacing: "0.04em",
+            whiteSpace: "nowrap",
+            cursor: "pointer",
+            pointerEvents: "auto",
+            textShadow: "0 1px 4px rgba(0, 0, 0, 0.2)",
+          }}
+        >
+          {capState === "open" ? "Close Cap" : "Drag 360° · Open UV-C Cap"}
+        </button>
+      )}
     </div>
   );
 }

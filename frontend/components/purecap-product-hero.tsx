@@ -14,6 +14,7 @@ export function PureCapProductHero({ product }: { product: Product }) {
       name: "Forest",
       swatch: "#48604a",
       tint: "#48604a",
+      bottleColor: "#2d4c37",
       src: "/images/purecap-hero.webp",
       gallery: [
         { src: "/images/purecap-hero.webp", label: "Bottle profile" },
@@ -28,6 +29,7 @@ export function PureCapProductHero({ product }: { product: Product }) {
       name: "Slate",
       swatch: "#5a768a",
       tint: "#5a768a",
+      bottleColor: "#39566e",
       src: "/images/purecap-hero.webp",
       gallery: [
         { src: "/images/purecap-hero.webp", label: "Bottle profile" },
@@ -38,9 +40,10 @@ export function PureCapProductHero({ product }: { product: Product }) {
       stock: { "350 mL": 9, "500 mL": 7, "750 mL": 0 },
     },
     {
-      name: "Limestone",
-      swatch: "#c7b899",
-      tint: "#c7b899",
+      name: "Yellow",
+      swatch: "#e2b22c",
+      tint: "#e2b22c",
+      bottleColor: "#e2b22c",
       src: "/images/purecap-hero.webp",
       gallery: [
         { src: "/images/purecap-hero.webp", label: "Bottle profile" },
@@ -54,6 +57,7 @@ export function PureCapProductHero({ product }: { product: Product }) {
       name: "Rose",
       swatch: "#c98595",
       tint: "#c98595",
+      bottleColor: "#9c5666",
       src: "/images/purecap-hero.webp",
       gallery: [
         { src: "/images/purecap-hero.webp", label: "Bottle profile" },
@@ -86,6 +90,7 @@ export function PureCapProductHero({ product }: { product: Product }) {
       lowStock={3}
       toast="Added to PureCap Cart"
       likeColor="#213c2b"
+      use3DBottle={true}
       height="calc(100svh - 110px)"
       style={{ borderRadius: "24px", border: "1px solid var(--line)" }}
       onAddToCart={({ variant, size, price }) => {

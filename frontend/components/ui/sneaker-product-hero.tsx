@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import gsap from "gsap"
+import { PureCapBottle3D } from "@/components/purecap-bottle-3d"
 
 /*
  * Sneaker Product Hero — a product-detail section for one shoe in several
@@ -47,6 +48,8 @@ export type SneakerVariant = {
   swatch: string
   /** The backdrop's tint for this colourway. Defaults to `swatch`. */
   tint?: string
+  /** Optional 3D bottle body colour override when `use3DBottle` is true. */
+  bottleColor?: string
   /** The shoe in side profile, toe to the left, on a transparent background. */
   src: string
   /**
@@ -95,6 +98,8 @@ export type SneakerProductHeroProps = {
   onLikeChange?: (liked: boolean) => void
   /** Any CSS length. The section is at least this tall. Default 100svh. */
   height?: number | string
+  /** Render interactive 3D PureCap bottles instead of flat images. */
+  use3DBottle?: boolean
   className?: string
   style?: React.CSSProperties
 }
@@ -203,11 +208,13 @@ export default function SneakerProductHero({
   onAddToCart,
   onLikeChange,
   height = "100svh",
+  use3DBottle = false,
   className,
   style,
 }: SneakerProductHeroProps) {
   const count = variants.length
   const [active, setActive] = React.useState(() => Math.min(Math.max(defaultVariant, 0), Math.max(count - 1, 0)))
+  const [transitionFrom, setTransitionFrom] = React.useState<number | null>(null)
   const avail = (vi: number, label: string) => availability(sizes.find((s) => s.label === label), variants[vi])
   const firstFree = (vi: number) => sizes.find((s) => !avail(vi, s.label).soldOut)?.label ?? ""
   const [size, setSize] = React.useState(() => firstFree(Math.min(Math.max(defaultVariant, 0), Math.max(count - 1, 0))))
@@ -226,7 +233,7 @@ export default function SneakerProductHero({
     { price, rating, reviews },
   )
 
-  const shoeRefs = React.useRef([] as (HTMLImageElement | null)[])
+  const shoeRefs = React.useRef([] as (HTMLElement | null)[])
   const wordRefs = React.useRef([] as (HTMLSpanElement | null)[])
   const reflectRefs = React.useRef([] as (HTMLImageElement | null)[])
   const tiltRef = React.useRef(null as HTMLDivElement | null)
@@ -375,6 +382,7 @@ export default function SneakerProductHero({
   const pick = (next: number) => {
     const prev = shown.current
     if (next === prev) return
+    setTransitionFrom(prev)
     setActive(next)
     shown.current = next
     if (avail(next, size).soldOut) setSize(firstFree(next))
@@ -398,12 +406,24 @@ export default function SneakerProductHero({
         if (list[prev]) gsap.set(list[prev], { autoAlpha: 0, yPercent: 0, rotation: 0 })
         if (list[next]) gsap.set(list[next], { autoAlpha: 1, yPercent: 0, rotation: 0 })
       })
+      setTransitionFrom(null)
       setThumbSet(next)
       return
     }
     // From the reference: a ~0.4 s swap, the old shoe lifting out the top as
     // the new one rises from below, about 1.3 shoe-heights of travel.
-    if (shoes[prev]) gsap.to(shoes[prev], { yPercent: -130, rotation: -7, autoAlpha: 0, duration: 0.45, ease: "power2.in" })
+    if (shoes[prev]) {
+      gsap.to(shoes[prev], {
+        yPercent: -130,
+        rotation: -7,
+        autoAlpha: 0,
+        duration: 0.45,
+        ease: "power2.in",
+        onComplete: () => setTransitionFrom((cur) => (cur === prev ? null : cur)),
+      })
+    } else {
+      setTransitionFrom(null)
+    }
     if (shoes[next])
       gsap.fromTo(
         shoes[next],
@@ -516,6 +536,10 @@ export default function SneakerProductHero({
   }
   const onStageDown = (e: React.PointerEvent) => {
     lastPointer.current = e.pointerType
+    if (use3DBottle) {
+      setHintSeen(true)
+      return
+    }
     if (e.pointerType === "touch" || e.button !== 0) return
     const lp = loupeRef.current
     const li = loupeImgRef.current
@@ -647,6 +671,7 @@ export default function SneakerProductHero({
 @media (pointer:coarse){.snp-hint-fine{display:none}.snp-hint-touch{display:inline}}
 .snp-shoe{position:absolute;left:50%;top:50%;width:96%;height:auto;aspect-ratio:16/9;object-fit:contain;translate:-50% -58%;
   filter:drop-shadow(0 1.6cqw 1.4cqw rgba(0,0,0,.12))}
+.snp-shoe-3d{position:absolute;inset:0;width:100%;height:100%}
 .snp-floor{position:absolute;left:18%;right:14%;top:50%;height:4cqw;translate:0 6.6cqw;border-radius:50%;
   background:radial-gradient(closest-side,rgba(0,0,0,.22),transparent);filter:blur(4px)}
 .snp-buy{align-self:start;font-size:max(11px,1.25cqw);position:relative;z-index:1}
@@ -797,12 +822,13 @@ export default function SneakerProductHero({
         <div
           className="snp-stage"
           ref={shoeStageRef}
+          style={use3DBottle ? { minHeight: "max(360px, 40cqw)", height: "40cqw", cursor: "grab" } : undefined}
           onPointerDown={onStageDown}
           onPointerMove={onStageMove}
           onPointerUp={onStageUp}
           onPointerCancel={onStageUp}
           onClick={() => {
-            if (lastPointer.current === "touch") openViewer(0)
+            if (!use3DBottle && lastPointer.current === "touch") openViewer(0)
           }}
         >
           {variants.map((vv, i) => (
@@ -818,52 +844,85 @@ export default function SneakerProductHero({
               {vv.name}
             </span>
           ))}
-          <span className="snp-floor" ref={floorRef} aria-hidden="true" />
-          <div className="snp-reflects" ref={reflectWrapRef} aria-hidden="true">
-            {variants.map((vv, i) => (
-              <img
-                key={i}
-                ref={(el) => {
-                  reflectRefs.current[i] = el
-                }}
-                className="snp-shoe snp-reflect"
-                src={vv.src}
-                alt=""
-                draggable={false}
-                style={{ visibility: i === active ? "visible" : "hidden" }}
-              />
-            ))}
-          </div>
-          <div className="snp-float" ref={floatRef}>
-            <div className="snp-tilt" ref={tiltRef}>
+          <span className="snp-floor" ref={floorRef} aria-hidden="true" style={use3DBottle ? { translate: "0 14cqw" } : undefined} />
+          {!use3DBottle && (
+            <div className="snp-reflects" ref={reflectWrapRef} aria-hidden="true">
               {variants.map((vv, i) => (
                 <img
                   key={i}
                   ref={(el) => {
-                    shoeRefs.current[i] = el
+                    reflectRefs.current[i] = el
                   }}
-                  className="snp-shoe"
+                  className="snp-shoe snp-reflect"
                   src={vv.src}
-                  alt={i === active ? `${title} in ${vv.name}` : ""}
-                  aria-hidden={i === active ? undefined : true}
+                  alt=""
                   draggable={false}
                   style={{ visibility: i === active ? "visible" : "hidden" }}
                 />
               ))}
-              <span
-                className="snp-shoe snp-sheen"
-                ref={sheenRef}
-                aria-hidden="true"
-                style={{ WebkitMaskImage: `url("${variants[active]?.src}")`, maskImage: `url("${variants[active]?.src}")` }}
-              />
+            </div>
+          )}
+          <div className="snp-float" ref={floatRef}>
+            <div className="snp-tilt" ref={tiltRef}>
+              {use3DBottle
+                ? variants.map((vv, i) => (
+                    <div
+                      key={i}
+                      ref={(el) => {
+                        shoeRefs.current[i] = el
+                      }}
+                      className="snp-shoe-3d"
+                      aria-hidden={i === active ? undefined : true}
+                      style={{
+                        visibility: i === active || i === transitionFrom ? "visible" : "hidden",
+                        pointerEvents: i === active ? "auto" : "none",
+                      }}
+                    >
+                      <PureCapBottle3D
+                        color={vv.bottleColor ?? vv.swatch}
+                        isActive={i === active || i === transitionFrom}
+                        showToggle={false}
+                      />
+                    </div>
+                  ))
+                : variants.map((vv, i) => (
+                    <img
+                      key={i}
+                      ref={(el) => {
+                        shoeRefs.current[i] = el
+                      }}
+                      className="snp-shoe"
+                      src={vv.src}
+                      alt={i === active ? `${title} in ${vv.name}` : ""}
+                      aria-hidden={i === active ? undefined : true}
+                      draggable={false}
+                      style={{ visibility: i === active ? "visible" : "hidden" }}
+                    />
+                  ))}
+              {!use3DBottle && (
+                <span
+                  className="snp-shoe snp-sheen"
+                  ref={sheenRef}
+                  aria-hidden="true"
+                  style={{ WebkitMaskImage: `url("${variants[active]?.src}")`, maskImage: `url("${variants[active]?.src}")` }}
+                />
+              )}
             </div>
           </div>
-          <span className="snp-loupe" ref={loupeRef} aria-hidden="true">
-            <span ref={loupeImgRef} />
-          </span>
+          {!use3DBottle && (
+            <span className="snp-loupe" ref={loupeRef} aria-hidden="true">
+              <span ref={loupeImgRef} />
+            </span>
+          )}
           <span className="snp-hint" data-seen={hintSeen} aria-hidden="true">
-            <span className="snp-hint-fine">Hold to zoom</span>
-            <span className="snp-hint-touch">Tap to view</span>
+            {use3DBottle ? (
+              <span>Drag 360° · Click bottle for UV-C cap</span>
+            ) : (
+              <>
+                <span className="snp-hint-fine">Hold to zoom</span>
+                <span className="snp-hint-touch">Tap to view</span>
+              </>
+            )}
           </span>
         </div>
 
