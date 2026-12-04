@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { z } from "zod";
 import { ApiError, send } from "./http.js";
 import { Inventory, Order } from "./models/index.js";
@@ -19,6 +20,9 @@ function range(query) {
 
 export function analyticsHandlers(config) {
   async function summary(query) {
+    if (mongoose.connection.readyState !== 1) {
+      throw new ApiError(503, "SERVICE_UNAVAILABLE", "MongoDB is not connected.");
+    }
     const { start, end } = range(query);
     const orders = { createdAt: { $gte: start, $lt: end }, ...(config.production ? { isDevelopmentFixture: false } : {}) };
     const collected = { isDevelopmentFixture: false, paidAt: { $gte: start, $lt: end },

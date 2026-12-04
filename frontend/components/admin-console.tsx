@@ -5,10 +5,10 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import {
   ArrowLeft, ArrowUpRight, BarChart3, CircleDollarSign, ClipboardList, LayoutDashboard,
-  LayoutTemplate, LogOut, Package, ShieldCheck, ShoppingBag, Star, Tag, Truck, UsersRound, Warehouse,
+  LayoutTemplate, LifeBuoy, LogOut, Package, Printer, ShieldCheck, ShoppingBag, Star, Tag, Truck, Upload, UsersRound, Warehouse,
 } from "lucide-react";
 import { api, downloadCsv, errorMessage, post } from "@/lib/api";
-import { money, type Product } from "@/lib/catalog";
+import { money, type HomeContent, type Product } from "@/lib/catalog";
 import { useResource } from "@/lib/resource";
 import { labelStatus, OrderSummary, OrderTable, type Order } from "./order-details";
 import { useStore } from "./store-state";
@@ -18,7 +18,8 @@ export const adminSections = {
   products: { title: "Products", description: "Manage bottle listings and variants.", path: "/products", permission: "catalog:read", tasks: ["Create, edit and archive products and variants", "Bulk image upload", "Publish approved claims"] },
   inventory: { title: "Inventory", description: "Track service spares and sellable inventory by batch.", path: "/inventory", permission: "inventory:read", tasks: ["Adjust stock by SKU", "Review low-stock alerts", "Quarantine and release batches"] },
   orders: { title: "Orders", description: "Find orders, review payment status and record fulfillment.", path: "/orders", permission: "orders:read", tasks: ["Process, ship and deliver development orders", "Invoice preview", "Refund workflow"] },
-  customers: { title: "Customers", description: "Look up customers and handle support requests.", path: "/customers", permission: "customers:read", tasks: ["View customer order history", "Manage returns, warranty and replacements", "Block or unblock an account"] },
+  customers: { title: "Customers", description: "Look up customers and review order history.", path: "/customers", permission: "customers:read", tasks: ["View customer order history", "Block or unblock an account"] },
+  support: { title: "Support", description: "Manage return, warranty and replacement cases.", path: "/support", permission: "support:read", tasks: ["Create return and warranty cases", "Update status and resolution"] },
   coupons: { title: "Coupons", description: "Manage discounts for the storefront.", path: "/coupons", permission: "coupons:read", tasks: ["Create and edit codes", "Configure limits", "Expire discounts"] },
   reviews: { title: "Reviews", description: "Review verified-purchase submissions.", path: "/reviews", permission: "reviews:moderate", tasks: ["Approve, reject or remove reviews", "Inspect rating and order eligibility"] },
   content: { title: "Homepage content", description: "Prepare and publish homepage updates.", path: "/content/home", permission: "content:read", tasks: ["Edit hero and banners", "Curate featured collections", "Preview approved testimonials"] },
@@ -30,10 +31,35 @@ export type AdminSection = keyof typeof adminSections;
 
 const adminIcons = {
   dashboard: LayoutDashboard, products: Package, inventory: Warehouse, orders: ClipboardList, customers: UsersRound,
-  coupons: Tag, reviews: Star, content: LayoutTemplate, shipping: Truck, analytics: BarChart3, staff: ShieldCheck,
+  support: LifeBuoy, coupons: Tag, reviews: Star, content: LayoutTemplate, shipping: Truck, analytics: BarChart3, staff: ShieldCheck,
 };
 
 const statuses = ["pending", "processing", "shipped", "delivered", "cancelled", "on_hold"];
+const ticketStatuses = ["open", "in_progress", "resolved", "closed"];
+
+type Invoice = {
+  invoiceNumber: string;
+  orderReference: string;
+  issuedAt: string;
+  currency: string;
+  items: { variantId?: string; sku?: string; title: string; capacityMl?: number; color?: string; quantity: number; unitPricePaise: number; totalPaise: number }[];
+  subtotalPaise: number;
+  discountPaise: number;
+  shippingPaise: number;
+  totalPaise: number;
+  shippingAddress?: { name: string; phone?: string; line1: string; line2?: string; city: string; state: string; pincode: string };
+};
+
+type SupportTicket = {
+  id: string;
+  orderId?: string;
+  email: string;
+  subject: string;
+  reason?: string;
+  status: string;
+  resolution?: string;
+  createdAt: string;
+};
 
 type Dashboard = {
   orders: number; revenuePaise: number; lowStock: number;
@@ -68,6 +94,10 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
   const [query, setQuery] = useState("");
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
+  const [selectedCustomer, setSelectedCustomer] = useState<{ id: string; name: string; email: string } | null>(null);
+  const [productImageUrl, setProductImageUrl] = useState("/images/purecap-hero.webp");
+  const [uploadedMedia, setUploadedMedia] = useState<{ url: string; name: string }[]>([]);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
   const router = useRouter();
   const config = adminSections[section];
   const SectionIcon = adminIcons[section];
@@ -75,6 +105,16 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
   const allowed = Boolean(staff && (staff.user.role === "super_admin" || (config.permission && permissions.includes(config.permission))));
   const path = allowed ? (orderId ? `/admin/orders/${encodeURIComponent(orderId)}` : `/admin${config.path}${query ? `?${query}` : ""}`) : null;
   const result = useResource<Order[] | Order | Dashboard | unknown[]>(path, staff?.accessToken, revision);
+  const invoiceResult = useResource<Invoice>(
+    allowed && orderId ? `/admin/orders/${encodeURIComponent(orderId)}/invoice` : null,
+    staff?.accessToken,
+    revision,
+  );
+  const customerOrdersResult = useResource<Order[]>(
+    allowed && section === "customers" && selectedCustomer ? `/admin/customers/${encodeURIComponent(selectedCustomer.id)}/orders` : null,
+    staff?.accessToken,
+    revision,
+  );
 
   async function logout() {
     try {
@@ -111,8 +151,54 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
       pricePaise: Math.round(priceInr * 100),
       availableQuantity: Number(fields.get("availableQuantity") || 12),
       featured: fields.get("featured") === "on",
+      imageUrl: String(fields.get("imageUrl") || "").trim() || "/images/purecap-hero.webp",
     }, "Product saved to MongoDB.");
     form.reset();
+    setProductImageUrl("/images/purecap-hero.webp");
+  }
+
+  async function uploadMedia(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!staff) return;
+    const form = event.currentTarget;
+    const fileInput = form.elements.namedItem("file") as HTMLInputElement | null;
+    const file = fileInput?.files?.[0];
+    if (!file) {
+      setMessage("Choose an image file to upload.");
+      return;
+    }
+    setUploadingMedia(true);
+    setMessage("");
+    try {
+      const { data: sig } = await post<{ cloudName: string; apiKey: string; timestamp: number; folder: string; signature: string }>(
+        "/admin/media/sign",
+        { folder: "purecap" },
+        staff.accessToken,
+      );
+      const body = new FormData();
+      body.append("file", file);
+      body.append("api_key", sig.apiKey);
+      body.append("timestamp", String(sig.timestamp));
+      body.append("folder", sig.folder);
+      body.append("signature", sig.signature);
+      const uploadResponse = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(sig.cloudName)}/image/upload`, {
+        method: "POST",
+        body,
+      });
+      const payload = await uploadResponse.json().catch(() => null);
+      if (!uploadResponse.ok || !payload?.secure_url) {
+        throw new Error(payload?.error?.message || "Cloudinary upload failed.");
+      }
+      const secureUrl = String(payload.secure_url);
+      setProductImageUrl(secureUrl);
+      setUploadedMedia((prev) => [{ url: secureUrl, name: file.name }, ...prev]);
+      setMessage(`Uploaded ${file.name}. Image URL applied to the new product form.`);
+      form.reset();
+    } catch (error) {
+      setMessage(errorMessage(error));
+    } finally {
+      setUploadingMedia(false);
+    }
   }
 
   function filter(event: FormEvent<HTMLFormElement>) {
@@ -150,6 +236,8 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
   const canShip = staff.user.role === "super_admin" || permissions.includes("shipments:write");
   const canProcess = staff.user.role === "super_admin" || permissions.includes("orders:write");
   const canExport = staff.user.role === "super_admin" || permissions.includes("analytics:export");
+  const canUploadMedia = staff.user.role === "super_admin" || permissions.includes("media:write");
+  const canWriteSupport = staff.user.role === "super_admin" || permissions.includes("support:write");
 
   return <div className="admin-layout staff-workspace">
     <aside className="admin-sidebar">
@@ -212,7 +300,56 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
           </details>}
           {order.isDevelopmentFixture && canShip && order.shipments?.filter(({ status }) => status === "shipped").map((shipment) => <button
             key={shipment.id} type="button" className="button" disabled={working} onClick={() => change("PATCH", `/admin/shipments/${shipment.id}`, { status: "delivered" }, "Delivery recorded.")}>Mark delivered</button>)}
-          <div className="admin-tools"><h2>Invoice and refunds</h2><p className="muted">Available once live order and payment workflows are connected.</p></div>
+          <div className="admin-tools">
+            <h2>Invoice</h2>
+            {invoiceResult.loading && <p role="status">Loading invoice…</p>}
+            {invoiceResult.error && <p className="notice" role="status">{invoiceResult.error}</p>}
+            {invoiceResult.data && (
+              <details className="admin-tools" open>
+                <summary>Invoice {invoiceResult.data.invoiceNumber}</summary>
+                <div className="stack-form" style={{ marginTop: "12px" }}>
+                  <p className="muted">
+                    Order {invoiceResult.data.orderReference} · Issued {new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(new Date(invoiceResult.data.issuedAt))}
+                  </p>
+                  {invoiceResult.data.shippingAddress && (
+                    <p style={{ fontSize: "14px" }}>
+                      <strong>Ship to:</strong> {invoiceResult.data.shippingAddress.name}, {invoiceResult.data.shippingAddress.line1}
+                      {invoiceResult.data.shippingAddress.line2 ? `, ${invoiceResult.data.shippingAddress.line2}` : ""}, {invoiceResult.data.shippingAddress.city}, {invoiceResult.data.shippingAddress.state} {invoiceResult.data.shippingAddress.pincode}
+                      {invoiceResult.data.shippingAddress.phone ? ` · ${invoiceResult.data.shippingAddress.phone}` : ""}
+                    </p>
+                  )}
+                  <div className="admin-table-wrap">
+                    <table className="admin-table">
+                      <thead><tr><th>Item</th><th>SKU</th><th>Qty</th><th>Unit</th><th>Total</th></tr></thead>
+                      <tbody>
+                        {invoiceResult.data.items.map((line, index) => (
+                          <tr key={`${line.sku ?? line.title}-${index}`}>
+                            <td>{line.title}{line.color ? ` · ${line.color}` : ""}{line.capacityMl ? ` · ${line.capacityMl} mL` : ""}</td>
+                            <td>{line.sku ?? "—"}</td>
+                            <td>{line.quantity}</td>
+                            <td>{money(line.unitPricePaise, invoiceResult.data!.currency)}</td>
+                            <td>{money(line.totalPaise, invoiceResult.data!.currency)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <dl className="spec-list">
+                    <div><dt>Subtotal</dt><dd>{money(invoiceResult.data.subtotalPaise, invoiceResult.data.currency)}</dd></div>
+                    {invoiceResult.data.discountPaise > 0 && <div><dt>Discount</dt><dd>−{money(invoiceResult.data.discountPaise, invoiceResult.data.currency)}</dd></div>}
+                    <div><dt>Shipping</dt><dd>{money(invoiceResult.data.shippingPaise, invoiceResult.data.currency)}</dd></div>
+                    <div><dt>Invoice total</dt><dd><strong>{money(invoiceResult.data.totalPaise, invoiceResult.data.currency)}</strong></dd></div>
+                  </dl>
+                  <div className="button-row">
+                    <button type="button" className="button secondary small" onClick={() => window.print()}>
+                      <Printer size={15} aria-hidden="true" /> Print invoice
+                    </button>
+                  </div>
+                </div>
+              </details>
+            )}
+          </div>
+          <div className="admin-tools"><h2>Refunds</h2><p className="muted">Online refunds are unavailable until a payment provider is connected.</p></div>
         </section>}
         {section === "products" && <>
           <section className="panel">
@@ -224,6 +361,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                 <label>URL slug (optional)<input name="slug" placeholder="purecap-terra" maxLength={100} /></label>
               </div>
               <label>Short description<input name="shortDescription" placeholder="Vacuum-insulated 500 mL bottle with closed-cap UV-C cycle." required maxLength={300} /></label>
+              <label>Product image URL<input name="imageUrl" value={productImageUrl} onChange={(e) => setProductImageUrl(e.target.value)} maxLength={500} required /></label>
               <div className="two-columns">
                 <label>Price (INR ₹)<input name="priceInr" type="number" min="1" step="1" defaultValue="2999" required /></label>
                 <label>Capacity (mL)<input name="capacityMl" type="number" min="100" max="5000" defaultValue="500" required /></label>
@@ -240,6 +378,28 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
               <button className="button" disabled={working}>{working ? "Saving…" : "Add product"}</button>
             </form>
           </section>
+          {canUploadMedia && (
+            <section className="panel admin-tools">
+              <h2>Media upload (Cloudinary)</h2>
+              <p className="muted">Request a signed upload from the API and push product photography directly to Cloudinary.</p>
+              <form className="stack-form" onSubmit={uploadMedia}>
+                <label>Image file<input name="file" type="file" accept="image/*" required /></label>
+                <button className="button secondary" disabled={uploadingMedia}>
+                  <Upload size={16} aria-hidden="true" /> {uploadingMedia ? "Uploading…" : "Upload image"}
+                </button>
+              </form>
+              {uploadedMedia.length > 0 && (
+                <ul className="stack-list" style={{ marginTop: "12px" }}>
+                  {uploadedMedia.map((media) => (
+                    <li key={media.url} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                      <span style={{ fontSize: "13px", overflowWrap: "anywhere" }}><strong>{media.name}</strong> · {media.url}</span>
+                      <button type="button" className="button secondary small" onClick={() => setProductImageUrl(media.url)}>Use for new product</button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
           <section className="panel admin-tools">
             <h2>Live catalog ({Array.isArray(result.data) ? result.data.length : 0})</h2>
             {Array.isArray(result.data) && result.data.length > 0 ? (
@@ -256,6 +416,16 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                         </p>
                       </div>
                       <div className="button-row">
+                        {uploadedMedia.length > 0 && (
+                          <button
+                            type="button"
+                            className="button secondary small"
+                            disabled={working}
+                            onClick={() => change("PATCH", `/admin/products/${encodeURIComponent(item.id)}`, { imageUrl: uploadedMedia[0].url }, `Updated ${item.title} image.`)}
+                          >
+                            Apply latest upload
+                          </button>
+                        )}
                         {v && (
                           <button
                             type="button"
@@ -311,12 +481,18 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
             <form className="stack-form" onSubmit={(e) => {
               e.preventDefault();
               const f = new FormData(e.currentTarget);
-              void change("POST", "/admin/coupons", { code: String(f.get("code") || "").trim(), type: String(f.get("type") || "percent"), value: Number(f.get("value") || 10), minOrderPaise: Number(f.get("minOrderInr") || 0) * 100, active: true }, "Coupon created.");
+              void change("POST", "/admin/coupons", {
+                code: String(f.get("code") || "").trim(),
+                type: String(f.get("type") || "percent"),
+                value: Number(f.get("value") || 10),
+                minSubtotalPaise: Math.round(Number(f.get("minOrderInr") || 0) * 100),
+                active: true,
+              }, "Coupon created.");
               e.currentTarget.reset();
             }}>
               <div className="two-columns">
                 <label>Code<input name="code" placeholder="PURECAP10" required maxLength={40} /></label>
-                <label>Type<select name="type"><option value="percent">Percent (%)</option><option value="fixed_paise">Fixed (paise)</option></select></label>
+                <label>Type<select name="type"><option value="percent">Percent (%)</option><option value="fixed">Fixed (paise)</option></select></label>
               </div>
               <div className="two-columns">
                 <label>Discount value<input name="value" type="number" min="1" defaultValue="10" required /></label>
@@ -328,9 +504,13 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
           <section className="panel admin-tools">
             <h2>Active & past coupons</h2>
             {Array.isArray(result.data) && result.data.length > 0 ? <div className="stack-list">
-              {(result.data as { id: string; code: string; type: string; value: number; active: boolean }[]).map((c) => (
+              {(result.data as { id: string; code: string; type: string; value: number; minSubtotalPaise?: number; active: boolean }[]).map((c) => (
                 <div key={c.id} className="cart-row" style={{ justifyContent: "space-between", paddingBlock: "10px" }}>
-                  <div><strong>{c.code}</strong> · {c.type === "percent" ? `${c.value}% off` : money(c.value)} · {c.active ? "Active" : "Inactive"}</div>
+                  <div>
+                    <strong>{c.code}</strong> · {c.type === "percent" ? `${c.value}% off` : money(c.value)}
+                    {(c.minSubtotalPaise ?? 0) > 0 ? ` · Min ${money(c.minSubtotalPaise ?? 0)}` : ""}
+                    {" · "}{c.active ? "Active" : "Inactive"}
+                  </div>
                   <button type="button" className="button secondary small" disabled={working} onClick={() => change("PATCH", `/admin/coupons/${c.id}`, { active: !c.active }, `${c.code} updated.`)}>{c.active ? "Disable" : "Enable"}</button>
                 </div>
               ))}
@@ -352,32 +532,147 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
             ))}
           </div> : <p className="muted">No reviews awaiting moderation.</p>}
         </section>}
-        {section === "customers" && <section className="panel">
-          <h2>Registered customers</h2>
-          {Array.isArray(result.data) && result.data.length > 0 ? <div className="stack-list">
-            {(result.data as { id: string; name: string; email: string; blocked: boolean }[]).map((u) => (
-              <div key={u.id} className="cart-row" style={{ justifyContent: "space-between", paddingBlock: "10px" }}>
-                <div><strong>{u.name}</strong> · {u.email} {u.blocked ? "· Blocked" : ""}</div>
-                {staff.user.role === "super_admin" && <button type="button" className="button secondary small" disabled={working} onClick={() => change("PATCH", `/admin/customers/${u.id}/status`, { blocked: !u.blocked }, `${u.name} ${u.blocked ? "unblocked" : "blocked"}.`)}>{u.blocked ? "Unblock" : "Block"}</button>}
+        {section === "customers" && <>
+          <section className="panel">
+            <h2>Registered customers</h2>
+            {Array.isArray(result.data) && result.data.length > 0 ? <div className="stack-list">
+              {(result.data as { id: string; name: string; email: string; blocked: boolean }[]).map((u) => (
+                <div key={u.id} className="cart-row" style={{ justifyContent: "space-between", paddingBlock: "10px" }}>
+                  <div><strong>{u.name}</strong> · {u.email} {u.blocked ? "· Blocked" : ""}</div>
+                  <div className="button-row">
+                    <button type="button" className="button secondary small" onClick={() => setSelectedCustomer({ id: u.id, name: u.name, email: u.email })}>Orders</button>
+                    {staff.user.role === "super_admin" && <button type="button" className="button secondary small" disabled={working} onClick={() => change("PATCH", `/admin/customers/${u.id}/status`, { blocked: !u.blocked }, `${u.name} ${u.blocked ? "unblocked" : "blocked"}.`)}>{u.blocked ? "Unblock" : "Block"}</button>}
+                  </div>
+                </div>
+              ))}
+            </div> : <p className="muted">No customers registered yet.</p>}
+          </section>
+          {selectedCustomer && (
+            <section className="panel admin-tools">
+              <div className="cart-row" style={{ justifyContent: "space-between", paddingBottom: "8px", borderBottom: 0 }}>
+                <div>
+                  <h2>Orders for {selectedCustomer.name}</h2>
+                  <p className="muted" style={{ fontSize: "13px" }}>{selectedCustomer.email}</p>
+                </div>
+                <button type="button" className="button secondary small" onClick={() => setSelectedCustomer(null)}>Close</button>
               </div>
-            ))}
-          </div> : <p className="muted">No customers registered yet.</p>}
-        </section>}
-        {section === "content" && <section className="panel">
-          <h2>Homepage CMS</h2>
-          <form className="stack-form" onSubmit={(e) => {
-            e.preventDefault();
-            const f = new FormData(e.currentTarget);
-            void change("PUT", "/admin/content/home", { hero: { title: String(f.get("title") || "").trim(), description: String(f.get("description") || "").trim() } }, "Draft saved.");
-          }}>
-            <label>Hero headline<input name="title" placeholder="Everyday UV-C bottle" maxLength={160} /></label>
-            <label>Hero description<input name="description" placeholder="Insulated stainless steel with a rechargeable cap." maxLength={400} /></label>
-            <div className="button-row">
-              <button className="button" disabled={working}>Save draft</button>
-              <button type="button" className="button secondary" disabled={working} onClick={() => change("POST", "/admin/content/home/publish", {}, "Homepage content published.")}>Publish live</button>
-            </div>
-          </form>
-        </section>}
+              {customerOrdersResult.loading && <p role="status">Loading customer orders…</p>}
+              {customerOrdersResult.error && <p className="notice" role="status">{customerOrdersResult.error}</p>}
+              {Array.isArray(customerOrdersResult.data) && <OrderTable orders={customerOrdersResult.data} basePath="/admin/orders" />}
+            </section>
+          )}
+        </>}
+        {section === "support" && <>
+          {canWriteSupport && (
+            <section className="panel">
+              <h2>Create support / return case</h2>
+              <form className="stack-form" onSubmit={(e) => {
+                e.preventDefault();
+                const f = new FormData(e.currentTarget);
+                const orderRefId = String(f.get("orderId") || "").trim();
+                const reason = String(f.get("reason") || "").trim();
+                void change("POST", "/admin/support", {
+                  email: String(f.get("email") || "").trim(),
+                  subject: String(f.get("subject") || "").trim(),
+                  ...(orderRefId ? { orderId: orderRefId } : {}),
+                  ...(reason ? { reason } : {}),
+                }, "Support case created.");
+                e.currentTarget.reset();
+              }}>
+                <div className="two-columns">
+                  <label>Customer email<input name="email" type="email" required maxLength={254} /></label>
+                  <label>Order ID (optional 24-char ID)<input name="orderId" pattern="[a-fA-F0-9]{24}" maxLength={24} placeholder="64..." /></label>
+                </div>
+                <label>Subject<input name="subject" placeholder="Cap gasket replacement request" required maxLength={200} /></label>
+                <label>Reason / details (optional)<textarea name="reason" rows={3} maxLength={500} /></label>
+                <button className="button" disabled={working}>Open case</button>
+              </form>
+            </section>
+          )}
+          <section className="panel admin-tools">
+            <h2>Support & warranty cases</h2>
+            {Array.isArray(result.data) && result.data.length > 0 ? <div className="stack-list">
+              {(result.data as SupportTicket[]).map((ticket) => (
+                <div key={ticket.id} className="stack-form" style={{ paddingBlock: "12px", borderBottom: "1px solid var(--line)" }}>
+                  <div className="cart-row" style={{ justifyContent: "space-between", paddingBottom: 0, borderBottom: 0 }}>
+                    <div>
+                      <strong>{ticket.subject}</strong> · <span className="muted">{ticket.email}</span>
+                      <p className="muted" style={{ fontSize: "13px" }}>
+                        Status: {labelStatus(ticket.status)}
+                        {ticket.orderId ? ` · Order ${ticket.orderId}` : ""}
+                        {ticket.reason ? ` · ${ticket.reason}` : ""}
+                      </p>
+                    </div>
+                  </div>
+                  {canWriteSupport ? (
+                    <form
+                      key={`${ticket.id}-${ticket.status}-${ticket.resolution ?? ""}`}
+                      className="admin-filter"
+                      onSubmit={(e) => {
+                      e.preventDefault();
+                      const f = new FormData(e.currentTarget);
+                      const resolution = String(f.get("resolution") || "").trim();
+                      void change("PATCH", `/admin/support/${ticket.id}`, {
+                        status: String(f.get("status") || ticket.status),
+                        ...(resolution ? { resolution } : {}),
+                      }, "Support case updated.");
+                    }}>
+                      <label>Status
+                        <select name="status" defaultValue={ticket.status}>
+                          {ticketStatuses.map((s) => <option key={s} value={s}>{labelStatus(s)}</option>)}
+                        </select>
+                      </label>
+                      <label style={{ flex: "1 1 220px" }}>Resolution note<input name="resolution" defaultValue={ticket.resolution ?? ""} maxLength={1000} placeholder="Replacement cap shipped / resolved" /></label>
+                      <button className="button secondary small" disabled={working}>Update</button>
+                    </form>
+                  ) : (
+                    ticket.resolution && <p className="muted" style={{ fontSize: "13px" }}>Resolution: {ticket.resolution}</p>
+                  )}
+                </div>
+              ))}
+            </div> : <p className="muted">No support cases recorded yet.</p>}
+          </section>
+        </>}
+        {section === "content" && (() => {
+          const homeDoc = result.data && !Array.isArray(result.data) && ("draft" in result.data || "published" in result.data)
+            ? result.data as { draft?: HomeContent; published?: HomeContent }
+            : undefined;
+          const draftHero = homeDoc?.draft?.hero ?? homeDoc?.published?.hero;
+          const publishedHero = homeDoc?.published?.hero;
+          return <section className="panel">
+            <h2>Homepage CMS</h2>
+            {publishedHero && (publishedHero.title || publishedHero.description || publishedHero.productSlug) && (
+              <p className="muted" style={{ marginBottom: "14px" }}>
+                Live on storefront: <strong>{publishedHero.title || "Default headline"}</strong>
+                {publishedHero.description ? ` — ${publishedHero.description}` : ""}
+                {publishedHero.productSlug ? ` (Starts on ${publishedHero.productSlug})` : ""}
+              </p>
+            )}
+            <form
+              key={JSON.stringify(draftHero ?? {})}
+              className="stack-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const f = new FormData(e.currentTarget);
+                void change("PUT", "/admin/content/home", {
+                  hero: {
+                    title: String(f.get("title") || "").trim(),
+                    description: String(f.get("description") || "").trim(),
+                    productSlug: String(f.get("productSlug") || "").trim(),
+                  },
+                }, "Draft saved.");
+              }}
+            >
+              <label>Hero headline<input name="title" defaultValue={draftHero?.title ?? ""} placeholder="Everyday UV-C bottle" maxLength={160} /></label>
+              <label>Hero description<input name="description" defaultValue={draftHero?.description ?? ""} placeholder="Insulated stainless steel with a rechargeable cap." maxLength={400} /></label>
+              <label>Starting edition slug (optional)<input name="productSlug" defaultValue={draftHero?.productSlug ?? ""} placeholder="purecap-one" maxLength={100} /></label>
+              <div className="button-row">
+                <button className="button" disabled={working}>Save draft</button>
+                <button type="button" className="button secondary" disabled={working} onClick={() => change("POST", "/admin/content/home/publish", {}, "Homepage content published.")}>Publish live</button>
+              </div>
+            </form>
+          </section>;
+        })()}
         {section === "staff" && <>
           <section className="panel">
             <h2>Provision staff account</h2>
@@ -410,7 +705,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
             </div> : <p className="muted">No staff accounts found.</p>}
           </section>
         </>}
-        {!list && !["dashboard", "analytics", "products", "inventory", "coupons", "reviews", "customers", "content", "staff"].includes(section) && <section className="panel">
+        {!list && !["dashboard", "analytics", "products", "inventory", "coupons", "reviews", "customers", "support", "content", "staff"].includes(section) && <section className="panel">
           <h2>Workspace controls</h2>
           <ul className="simple-list">{config.tasks.map((task) => <li key={task}>{task}</li>)}</ul>
           <p className="muted">This screen is a scaffold for the staff workflow.</p>

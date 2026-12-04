@@ -8,6 +8,8 @@ import {
   HomepageContent,
   Inventory,
   Order,
+  Product,
+  RefreshSession,
   Review,
   SupportTicket,
   User,
@@ -20,21 +22,62 @@ function assertDbReady() {
   }
 }
 
+async function syncProductRating(productId) {
+  const [summary] = await Review.aggregate([
+    { $match: { productId, status: "published" } },
+    { $group: { _id: null, average: { $avg: "$rating" }, count: { $sum: 1 } } },
+  ]);
+  const average = summary ? Math.round(summary.average * 100) / 100 : 0;
+  const count = summary ? summary.count : 0;
+  await Product.updateOne(
+    { _id: productId },
+    { $set: { "ratingSummary.average": average, "ratingSummary.count": count } }
+  );
+}
+
 const inventoryPatch = z.object({
   onHand: z.coerce.number().int().min(0).max(1_000_000).optional(),
   lowStockThreshold: z.coerce.number().int().min(0).max(10_000).optional(),
+  reason: z.string().trim().max(500).optional(),
 }).strict();
 
-const couponCreate = z.object({
-  code: z.string().trim().toUpperCase().min(2).max(40),
-  type: z.enum(["percent", "fixed_paise"]),
+const inventoryHoldBody = z.object({
+  reason: z.string().trim().max(500).optional(),
+}).strict();
+
+const couponType = z.enum(["percent", "fixed", "fixed_paise"]).transform((value) => (value === "fixed_paise" ? "fixed" : value));
+const couponFields = {
+  code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{2,40}$/, "Use 2-40 letters, numbers, underscores or hyphens."),
+  type: couponType,
   value: z.coerce.number().int().min(1).max(10_000_000),
-  minOrderPaise: z.coerce.number().int().min(0).default(0),
+  minSubtotalPaise: z.coerce.number().int().min(0).optional(),
+  minOrderPaise: z.coerce.number().int().min(0).optional(),
   active: z.boolean().default(true),
-  expiresAt: z.string().datetime().optional(),
-}).strict();
+  endsAt: z.string().datetime().nullable().optional(),
+  expiresAt: z.string().datetime().nullable().optional(),
+};
+const couponCreate = z.object(couponFields).strict().refine(
+  (data) => !(data.type === "percent" && data.value > 100),
+  { path: ["value"], message: "Percent discounts must be between 1 and 100." }
+);
+const couponPatch = z.object(couponFields).partial().strict().refine(
+  (data) => !(data.type === "percent" && data.value !== undefined && data.value > 100),
+  { path: ["value"], message: "Percent discounts must be between 1 and 100." }
+);
 
-const couponPatch = couponCreate.partial().strict();
+function couponView(c) {
+  return {
+    id: String(c._id),
+    code: c.code,
+    type: c.type,
+    value: c.value,
+    minSubtotalPaise: c.minSubtotalPaise ?? 0,
+    minOrderPaise: c.minSubtotalPaise ?? 0,
+    active: c.active,
+    endsAt: c.endsAt ?? null,
+    expiresAt: c.endsAt ?? null,
+  };
+}
 
 const reviewPatch = z.object({
   status: z.enum(["pending", "published", "rejected"]),
@@ -103,20 +146,61 @@ export function adminCrudHandlers(config) {
     async patchInventory(req, res) {
       assertDbReady();
       const input = inventoryPatch.parse(req.body);
-      const lot = await Inventory.findByIdAndUpdate(req.params.id, { $set: input }, { new: true, runValidators: true }).lean();
+      const lot = await Inventory.findById(req.params.id);
       if (!lot) throw new ApiError(404, "INVENTORY_NOT_FOUND", "Inventory lot not found.");
-      return send(res, { id: String(lot._id), ...lot });
+      if (input.onHand !== undefined && input.onHand !== lot.onHand) {
+        const delta = input.onHand - lot.onHand;
+        lot.onHand = input.onHand;
+        lot.movements.push({
+          actorId: req.user._id,
+          kind: "adjustment",
+          quantity: delta,
+          reason: input.reason || "Admin stock adjustment",
+        });
+      }
+      if (input.lowStockThreshold !== undefined) lot.lowStockThreshold = input.lowStockThreshold;
+      await lot.save();
+      return send(res, {
+        id: String(lot._id),
+        variantId: String(lot.variantId),
+        lotCode: lot.lotCode,
+        onHand: lot.onHand,
+        reserved: lot.reserved,
+        held: lot.held,
+        lowStockThreshold: lot.lowStockThreshold,
+        status: lot.status,
+      });
     },
     async holdInventory(req, res) {
       assertDbReady();
-      const lot = await Inventory.findByIdAndUpdate(req.params.id, { $set: { status: "held" } }, { new: true }).lean();
+      const { reason } = inventoryHoldBody.parse(req.body || {});
+      const lot = await Inventory.findById(req.params.id);
       if (!lot) throw new ApiError(404, "INVENTORY_NOT_FOUND", "Inventory lot not found.");
+      lot.status = "held";
+      if (reason !== undefined) lot.holdReason = reason;
+      lot.movements.push({
+        actorId: req.user._id,
+        kind: "hold",
+        quantity: lot.onHand,
+        reason: reason || "Quality hold",
+      });
+      await lot.save();
       return send(res, { id: String(lot._id), status: lot.status });
     },
     async releaseInventory(req, res) {
       assertDbReady();
-      const lot = await Inventory.findByIdAndUpdate(req.params.id, { $set: { status: "available" } }, { new: true }).lean();
+      const { reason } = inventoryHoldBody.parse(req.body || {});
+      const lot = await Inventory.findById(req.params.id);
       if (!lot) throw new ApiError(404, "INVENTORY_NOT_FOUND", "Inventory lot not found.");
+      lot.status = "available";
+      lot.holdReason = undefined;
+      lot.movements.push({
+        actorId: req.user._id,
+        kind: "unhold",
+        quantity: lot.onHand,
+        reason: reason || "Quality release",
+      });
+      await lot.save();
       return send(res, { id: String(lot._id), status: lot.status });
     },
 
@@ -124,20 +208,40 @@ export function adminCrudHandlers(config) {
     async listCoupons(_req, res) {
       assertDbReady();
       const coupons = await Coupon.find({}).sort({ createdAt: -1 }).limit(100).lean();
-      return send(res, coupons.map((c) => ({ id: String(c._id), code: c.code, type: c.type, value: c.value, minOrderPaise: c.minOrderPaise, active: c.active, expiresAt: c.expiresAt })));
+      return send(res, coupons.map(couponView));
     },
     async createCoupon(req, res) {
       assertDbReady();
       const input = couponCreate.parse(req.body);
-      const created = await Coupon.create({ ...input, expiresAt: input.expiresAt ? new Date(input.expiresAt) : undefined });
-      return send(res, { id: String(created._id), code: created.code, type: created.type, value: created.value, active: created.active }, { status: 201 });
+      const endDate = input.endsAt ?? input.expiresAt;
+      const created = await Coupon.create({
+        code: input.code,
+        type: input.type,
+        value: input.value,
+        minSubtotalPaise: input.minSubtotalPaise ?? input.minOrderPaise ?? 0,
+        active: input.active,
+        endsAt: endDate ? new Date(endDate) : null,
+      });
+      return send(res, couponView(created), { status: 201 });
     },
     async patchCoupon(req, res) {
       assertDbReady();
       const input = couponPatch.parse(req.body);
-      const updated = await Coupon.findByIdAndUpdate(req.params.id, { $set: input }, { new: true, runValidators: true }).lean();
-      if (!updated) throw new ApiError(404, "COUPON_NOT_FOUND", "Coupon not found.");
-      return send(res, { id: String(updated._id), code: updated.code, active: updated.active, value: updated.value });
+      const coupon = await Coupon.findById(req.params.id);
+      if (!coupon) throw new ApiError(404, "COUPON_NOT_FOUND", "Coupon not found.");
+      if (input.code !== undefined) coupon.code = input.code;
+      if (input.type !== undefined) coupon.type = input.type;
+      if (input.value !== undefined) coupon.value = input.value;
+      if (input.minSubtotalPaise !== undefined || input.minOrderPaise !== undefined) {
+        coupon.minSubtotalPaise = input.minSubtotalPaise ?? input.minOrderPaise;
+      }
+      if (input.active !== undefined) coupon.active = input.active;
+      if (input.endsAt !== undefined || input.expiresAt !== undefined) {
+        const endDate = input.endsAt ?? input.expiresAt;
+        coupon.endsAt = endDate ? new Date(endDate) : null;
+      }
+      await coupon.save();
+      return send(res, couponView(coupon));
     },
 
     // Reviews
@@ -149,14 +253,20 @@ export function adminCrudHandlers(config) {
     async patchReview(req, res) {
       assertDbReady();
       const { status } = reviewPatch.parse(req.body);
-      const updated = await Review.findByIdAndUpdate(req.params.id, { $set: { status } }, { new: true }).lean();
+      const updated = await Review.findByIdAndUpdate(
+        req.params.id,
+        { $set: { status, moderatedBy: req.user._id, moderatedAt: new Date() } },
+        { new: true }
+      ).lean();
       if (!updated) throw new ApiError(404, "REVIEW_NOT_FOUND", "Review not found.");
+      await syncProductRating(updated.productId);
       return send(res, { id: String(updated._id), status: updated.status });
     },
     async deleteReview(req, res) {
       assertDbReady();
       const deleted = await Review.findByIdAndDelete(req.params.id).lean();
       if (!deleted) throw new ApiError(404, "REVIEW_NOT_FOUND", "Review not found.");
+      await syncProductRating(deleted.productId);
       return send(res, { deleted: true, id: req.params.id });
     },
 
@@ -174,8 +284,16 @@ export function adminCrudHandlers(config) {
     async patchCustomerStatus(req, res) {
       assertDbReady();
       const { blocked } = z.object({ blocked: z.boolean() }).strict().parse(req.body);
-      const user = await User.findOneAndUpdate({ _id: req.params.id, accountType: "customer" }, { $set: { blockedAt: blocked ? new Date() : null } }, { new: true }).lean();
+      const now = new Date();
+      const user = await User.findOneAndUpdate(
+        { _id: req.params.id, accountType: "customer" },
+        { $set: { blockedAt: blocked ? now : null } },
+        { new: true }
+      ).lean();
       if (!user) throw new ApiError(404, "USER_NOT_FOUND", "Customer not found.");
+      if (blocked) {
+        await RefreshSession.updateMany({ userId: user._id, revokedAt: null }, { $set: { revokedAt: now } });
+      }
       return send(res, { id: String(user._id), blocked: Boolean(user.blockedAt) });
     },
 
@@ -188,14 +306,21 @@ export function adminCrudHandlers(config) {
     async putHomeContent(req, res) {
       assertDbReady();
       const draft = homeSchema.parse(req.body);
-      const doc = await HomepageContent.findOneAndUpdate({ key: "home" }, { $set: { draft } }, { upsert: true, new: true }).lean();
+      const doc = await HomepageContent.findOneAndUpdate(
+        { key: "home" },
+        { $set: { draft, updatedBy: req.user._id } },
+        { upsert: true, new: true }
+      ).lean();
       return send(res, { draft: doc.draft, published: doc.published });
     },
-    async publishHomeContent(_req, res) {
+    async publishHomeContent(req, res) {
       assertDbReady();
       const doc = await HomepageContent.findOne({ key: "home" });
       if (!doc) throw new ApiError(404, "CONTENT_NOT_FOUND", "No homepage draft found.");
       doc.published = doc.draft;
+      doc.publishedAt = new Date();
+      doc.publishedBy = req.user._id;
+      doc.version = (doc.version || 0) + 1;
       await doc.save();
       return send(res, { published: doc.published });
     },
@@ -230,6 +355,9 @@ export function adminCrudHandlers(config) {
       };
       const updated = await User.findOneAndUpdate({ _id: req.params.id, accountType: "staff" }, { $set: update }, { new: true }).lean();
       if (!updated) throw new ApiError(404, "USER_NOT_FOUND", "Staff member not found.");
+      if (input.blocked) {
+        await RefreshSession.updateMany({ userId: updated._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
+      }
       return send(res, { id: String(updated._id), role: updated.role, blocked: Boolean(updated.blockedAt) });
     },
 
@@ -237,7 +365,16 @@ export function adminCrudHandlers(config) {
     async listSupport(_req, res) {
       assertDbReady();
       const tickets = await SupportTicket.find({}).sort({ createdAt: -1 }).limit(100).lean();
-      return send(res, tickets.map((t) => ({ id: String(t._id), email: t.email, subject: t.subject, reason: t.reason, status: t.status, resolution: t.resolution, createdAt: t.createdAt })));
+      return send(res, tickets.map((t) => ({
+        id: String(t._id),
+        orderId: t.orderId ? String(t.orderId) : undefined,
+        email: t.email,
+        subject: t.subject,
+        reason: t.reason,
+        status: t.status,
+        resolution: t.resolution,
+        createdAt: t.createdAt,
+      })));
     },
     async createSupport(req, res) {
       assertDbReady();

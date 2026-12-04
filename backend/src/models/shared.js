@@ -11,7 +11,7 @@ export function integer(min = 0, options = {}) {
     type: Number,
     min,
     validate: {
-      validator: Number.isSafeInteger,
+      validator: (value) => value == null || Number.isSafeInteger(value),
       message: '{PATH} must be a safe integer',
     },
     ...options,

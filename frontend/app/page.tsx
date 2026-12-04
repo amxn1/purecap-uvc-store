@@ -1,9 +1,12 @@
 import { BottleHeroSlider } from "@/components/bottle-hero-slider";
-import { listProducts } from "@/lib/catalog";
+import { getHomeContent, listProducts } from "@/lib/catalog";
 
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
-  const { data } = await listProducts("sort=featured&limit=8");
-  return <BottleHeroSlider initialProducts={data} />;
+  const [{ data }, homeContent] = await Promise.all([
+    listProducts("sort=featured&limit=8"),
+    getHomeContent(),
+  ]);
+  return <BottleHeroSlider initialProducts={data} homeContent={homeContent} />;
 }

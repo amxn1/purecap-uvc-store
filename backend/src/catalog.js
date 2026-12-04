@@ -330,12 +330,17 @@ export function catalogHandlers(config) {
         featured: z.boolean().optional(),
         availableQuantity: z.coerce.number().int().min(0).max(100_000).optional(),
         pricePaise: z.coerce.number().int().min(100).max(100_000_000).optional(),
+        imageUrl: z.string().trim().min(1).max(500).optional(),
       }).strict();
       const input = patchSchema.parse(req.body);
       const product = await Product.findById(req.params.id);
       if (!product) throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
       if (input.title !== undefined) product.title = input.title;
       if (input.featured !== undefined) product.featured = input.featured;
+      if (input.imageUrl !== undefined) {
+        const rest = Array.isArray(product.gallery) ? product.gallery.slice(1) : [];
+        product.gallery = [{ url: input.imageUrl, alt: `${product.title} product image` }, ...rest];
+      }
       await product.save();
       const variants = await Variant.find({ productId: product._id });
       if (variants[0]) {
@@ -344,11 +349,26 @@ export function catalogHandlers(config) {
           await variants[0].save();
         }
         if (input.availableQuantity !== undefined) {
-          await Inventory.findOneAndUpdate(
-            { variantId: variants[0]._id },
-            { $set: { onHand: input.availableQuantity, reserved: 0, held: 0, status: "available" } },
-            { upsert: true }
-          );
+          const lot = await Inventory.findOne({ variantId: variants[0]._id });
+          if (lot) {
+            const nextOnHand = input.availableQuantity + (lot.reserved || 0) + (lot.held || 0);
+            const delta = nextOnHand - lot.onHand;
+            lot.onHand = nextOnHand;
+            if (delta !== 0) {
+              lot.movements.push({ actorId: req.user._id, kind: "adjustment", quantity: delta, reason: "Catalog stock update" });
+            }
+            await lot.save();
+          } else {
+            await Inventory.create({
+              variantId: variants[0]._id,
+              lotCode: "DEFAULT-LOT",
+              onHand: input.availableQuantity,
+              reserved: 0,
+              held: 0,
+              status: "available",
+              movements: [{ actorId: req.user._id, kind: "receipt", quantity: input.availableQuantity, reason: "Initial stock" }],
+            });
+          }
         }
       }
       const hydrated = await withAvailability(variants.map((v) => v.toObject()));

@@ -1,14 +1,24 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import mongoose from "mongoose";
 import { z } from "zod";
-import { ApiError, send } from "./http.js";
+import { ApiError, objectId, send } from "./http.js";
 import { deliveryReady, sendMail } from "./mail.js";
 import { NewsletterSubscriber, Order, Shipment, User } from "./models/index.js";
 
-const emailSchema = z.object({ email: z.string().trim().toLowerCase().email().max(254) }).strict();
+const emailField = z.string().trim().toLowerCase().email().max(254);
+const subscribeSchema = z.object({
+  email: emailField,
+  consent: z.literal(true).optional(),
+}).strict();
+const unsubscribeSchema = z.object({
+  email: emailField.optional(),
+  token: z.string().trim().min(1).max(512).optional(),
+}).strict().refine((value) => Boolean(value.email || value.token), {
+  message: "Provide an email address or unsubscribe token.",
+});
 const trackRequestSchema = z.object({
   reference: z.string().trim().min(1).max(80),
-  email: z.string().trim().toLowerCase().email().max(254),
+  email: emailField,
 }).strict();
 
 function assertDbReady() {
@@ -17,38 +27,63 @@ function assertDbReady() {
   }
 }
 
+function signToken(secret, body) {
+  const payload = Buffer.from(JSON.stringify(body)).toString("base64url");
+  const sig = createHmac("sha256", secret).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+function verifyToken(secret, token, errorCode, errorMessage) {
+  if (!secret || !token || !token.includes(".")) {
+    throw new ApiError(401, errorCode, errorMessage);
+  }
+  const parts = token.split(".");
+  if (parts.length !== 2) {
+    throw new ApiError(401, errorCode, errorMessage);
+  }
+  const [payload, sig] = parts;
+  const expected = createHmac("sha256", secret).update(payload).digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    throw new ApiError(401, errorCode, errorMessage);
+  }
+  try {
+    return JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  } catch {
+    throw new ApiError(401, errorCode, errorMessage);
+  }
+}
+
 function signTrackToken(config, orderId, email) {
   if (!config.challengeSecret) {
     throw new ApiError(503, "TRACKING_UNAVAILABLE", "Tracking tokens are not configured.");
   }
   const exp = Date.now() + 7 * 24 * 60 * 60 * 1000;
-  const payload = Buffer.from(JSON.stringify({ id: String(orderId), email, exp })).toString("base64url");
-  const sig = createHmac("sha256", config.challengeSecret).update(payload).digest("base64url");
-  return `${payload}.${sig}`;
+  return signToken(config.challengeSecret, { id: String(orderId), email, exp });
 }
 
 function verifyTrackToken(config, token) {
-  if (!config.challengeSecret || !token || !token.includes(".")) {
-    throw new ApiError(401, "INVALID_TOKEN", "Tracking link is invalid or expired.");
-  }
-  const [payload, sig] = token.split(".");
-  const expected = createHmac("sha256", config.challengeSecret).update(payload).digest("base64url");
-  const a = Buffer.from(sig);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !timingSafeEqual(a, b)) {
-    throw new ApiError(401, "INVALID_TOKEN", "Tracking link is invalid or expired.");
-  }
-  const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-  if (!data.id || !data.exp || Date.now() > data.exp) {
+  const data = verifyToken(config.challengeSecret, token, "INVALID_TOKEN", "Tracking link is invalid or expired.");
+  if (!objectId.safeParse(data?.id).success || !data?.exp || Date.now() > data.exp) {
     throw new ApiError(401, "INVALID_TOKEN", "Tracking link is invalid or expired.");
   }
   return data;
 }
 
+function verifyUnsubscribeToken(config, token) {
+  const data = verifyToken(config.challengeSecret, token, "INVALID_TOKEN", "Unsubscribe link is invalid or expired.");
+  const parsedEmail = emailField.safeParse(data?.email);
+  if (data?.purpose !== "newsletter-unsubscribe" || !parsedEmail.success || (data?.exp && Date.now() > data.exp)) {
+    throw new ApiError(401, "INVALID_TOKEN", "Unsubscribe link is invalid or expired.");
+  }
+  return parsedEmail.data;
+}
+
 export function publicExtrasHandlers(config) {
   return {
     async subscribe(req, res) {
-      const { email } = emailSchema.parse(req.body);
+      const { email } = subscribeSchema.parse(req.body);
       assertDbReady();
       await NewsletterSubscriber.findOneAndUpdate(
         { email },
@@ -59,7 +94,8 @@ export function publicExtrasHandlers(config) {
     },
 
     async unsubscribe(req, res) {
-      const { email } = emailSchema.parse(req.body);
+      const input = unsubscribeSchema.parse(req.body);
+      const email = input.token ? verifyUnsubscribeToken(config, input.token) : input.email;
       assertDbReady();
       await NewsletterSubscriber.findOneAndUpdate(
         { email },
@@ -72,7 +108,7 @@ export function publicExtrasHandlers(config) {
       const { reference, email } = trackRequestSchema.parse(req.body);
       assertDbReady();
       const order = await Order.findOne({ reference }).lean();
-      if (order) {
+      if (order && !(config.production && order.isDevelopmentFixture)) {
         let matches = order.guestEmail === email;
         if (!matches && order.userId) {
           const user = await User.findById(order.userId).select("email").lean();
@@ -95,7 +131,9 @@ export function publicExtrasHandlers(config) {
       assertDbReady();
       const { id } = verifyTrackToken(config, req.params.token);
       const order = await Order.findById(id).lean();
-      if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found.");
+      if (!order || (config.production && order.isDevelopmentFixture)) {
+        throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found.");
+      }
       const shipments = await Shipment.find({ orderId: order._id }).sort({ createdAt: -1 }).lean();
       return send(res, {
         id: String(order._id),

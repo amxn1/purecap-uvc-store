@@ -26,6 +26,13 @@ export type Product = {
   variants: Variant[];
   relatedProducts: (string | Product)[];
   seo: { title?: string; description?: string };
+  ratingSummary?: { average: number; count: number };
+  isDemo?: boolean;
+};
+
+export type HomeContent = {
+  hero?: { title?: string; description?: string; productSlug?: string };
+  testimonials?: { quote: string; author: string }[];
   isDemo?: boolean;
 };
 
@@ -82,4 +89,9 @@ export async function getReviews(product: Product) {
   if (product.isDemo) return [];
   try { return (await api<Review[]>(`/products/${encodeURIComponent(product.slug)}/reviews`, { next: { revalidate: 300 } })).data; }
   catch { return []; }
+}
+
+export async function getHomeContent(): Promise<HomeContent> {
+  try { return (await api<HomeContent>("/content/home", { cache: "no-store" })).data ?? {}; }
+  catch { return {}; }
 }

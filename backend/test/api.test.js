@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { once } from "node:events";
 import test from "node:test";
 import { createApp } from "../src/app.js";
 import { demoVariantId } from "../src/catalog.js";
 import { getConfig } from "../src/config.js";
+import { ApiError } from "../src/http.js";
+import { Coupon, Inventory } from "../src/models/index.js";
+import { orderHandlers } from "../src/orders.js";
 
 async function testApi(context, environment = {}) {
   const server = createApp(getConfig(environment)).listen(0, "127.0.0.1");
@@ -99,4 +103,49 @@ test("admin product routes enforce staff auth and readiness reports catalog mode
   assert.equal(badSubscribe.status, 400);
   const badTrack = await request("/orders/track/invalid-token");
   assert.equal(badTrack.status, 503);
+});
+
+test("newsletter schemas accept consent/tokens and model invariants validate", async (context) => {
+  const secret = "0123456789abcdef0123456789abcdef";
+  const request = await testApi(context, { AUTH_CHALLENGE_SECRET: secret });
+
+  // Subscribe with consent: true passes validation and hits DB check (503 in no-DB mode), not 400.
+  const subscribeWithConsent = await request("/newsletter/subscribe", jsonPost({ email: "buyer@example.com", consent: true }));
+  assert.equal(subscribeWithConsent.status, 503);
+  const subscribeFalseConsent = await request("/newsletter/subscribe", jsonPost({ email: "buyer@example.com", consent: false }));
+  assert.equal(subscribeFalseConsent.status, 400);
+
+  // Unsubscribe rejects empty payload (400) and bad token (401), accepts valid HMAC token (503 without DB).
+  assert.equal((await request("/newsletter/unsubscribe", jsonPost({}))).status, 400);
+  assert.equal((await request("/newsletter/unsubscribe", jsonPost({ token: "bad.token" }))).status, 401);
+  const payload = Buffer.from(JSON.stringify({
+    purpose: "newsletter-unsubscribe",
+    email: "buyer@example.com",
+    exp: Date.now() + 60_000,
+  })).toString("base64url");
+  const sig = createHmac("sha256", secret).update(payload).digest("base64url");
+  const validTokenUnsub = await request("/newsletter/unsubscribe", jsonPost({ token: `${payload}.${sig}` }));
+  assert.equal(validTokenUnsub.status, 503);
+
+  // Coupon & Inventory model validation checks.
+  const validCoupon = new Coupon({ code: "SAVE10", type: "fixed", value: 5000, minSubtotalPaise: 10000 });
+  await assert.doesNotReject(() => validCoupon.validate());
+  const badCoupon = new Coupon({ code: "OVER100", type: "percent", value: 120 });
+  await assert.rejects(() => badCoupon.validate());
+
+  const validLot = new Inventory({ variantId: demoVariantId, onHand: 5, reserved: 3, held: 2 });
+  await assert.doesNotReject(() => validLot.validate());
+  const badLot = new Inventory({ variantId: demoVariantId, onHand: 4, reserved: 3, held: 2 });
+  await assert.rejects(() => badLot.validate());
+
+  // Order handlers return 503 SERVICE_UNAVAILABLE cleanly when MongoDB is disconnected.
+  const orders = orderHandlers(getConfig());
+  await assert.rejects(
+    () => orders.adminOrders({ query: {} }, {}),
+    (error) => error instanceof ApiError && error.status === 503 && error.code === "SERVICE_UNAVAILABLE",
+  );
+  await assert.rejects(
+    () => orders.ship({ params: { id: demoVariantId }, body: { carrier: "Delhivery", trackingId: "TRK1" }, user: { _id: demoVariantId } }, {}),
+    (error) => error instanceof ApiError && error.status === 503 && error.code === "SERVICE_UNAVAILABLE",
+  );
 });

@@ -61,6 +61,8 @@ export type SneakerVariant = {
   soldOut?: string[]
   /** Stock per size label for this colourway; overrides the size's own. */
   stock?: StockBySize
+  /** Optional price per size label for this colourway; overrides the size's own. */
+  prices?: { [size: string]: number }
 }
 
 export type SneakerSize = {
@@ -94,10 +96,17 @@ export type SneakerProductHeroProps = {
   /** At or below this many pairs, the stock line warns "Only N left". */
   lowStock?: number
   toast?: string
+  /** Initial size label when available. */
+  defaultSize?: string
+  /** Controlled wishlist state for the active selection. */
+  liked?: boolean
+  /** Disable adding when the user has already reached the per-variant cart limit. */
+  cartLimitReached?: boolean
   /** Colour of a liked heart and its burst. */
   likeColor?: string
-  onAddToCart?: (info: { variant: SneakerVariant; size: string; price: number }) => void
-  onLikeChange?: (liked: boolean) => void
+  onAddToCart?: (info: { variant: SneakerVariant; size: string; price: number }) => boolean | void
+  onLikeChange?: (liked: boolean) => boolean | { ok: boolean; message?: string } | void | Promise<boolean | { ok: boolean; message?: string } | void>
+  onActiveChange?: (info: { variant: SneakerVariant; size: string }) => void
   /** Any CSS length. The section is at least this tall. Default 100svh. */
   height?: number | string
   /** Render interactive 3D PureCap bottles instead of flat images. */
@@ -134,9 +143,12 @@ export function focusPosition(f: number, z: number) {
 export function sizeStats(
   size: { price?: number; rating?: number; reviews?: number } | undefined,
   base: { price: number; rating: number; reviews: number },
+  variant?: { prices?: { [size: string]: number } },
+  sizeLabel?: string,
 ) {
+  const variantPrice = sizeLabel ? variant?.prices?.[sizeLabel] : undefined
   return {
-    price: size?.price ?? base.price,
+    price: variantPrice ?? size?.price ?? base.price,
     rating: Math.min(5, Math.max(0, size?.rating ?? base.rating)),
     reviews: size?.reviews ?? base.reviews,
   }
@@ -206,25 +218,33 @@ export default function SneakerProductHero({
   currency = "$",
   lowStock = 3,
   toast = "Shopping Cart Updated",
+  defaultSize,
+  liked: controlledLiked,
+  cartLimitReached = false,
   likeColor = "#e11d48",
   onAddToCart,
   onLikeChange,
+  onActiveChange,
   height = "100svh",
   use3DBottle = false,
   className,
   style,
 }: SneakerProductHeroProps) {
   const count = variants.length
-  const [active, setActive] = React.useState(() => Math.min(Math.max(defaultVariant, 0), Math.max(count - 1, 0)))
+  const initialActive = Math.min(Math.max(defaultVariant, 0), Math.max(count - 1, 0))
+  const [active, setActive] = React.useState(initialActive)
   const [transitionFrom, setTransitionFrom] = React.useState<number | null>(null)
   const avail = (vi: number, label: string) => availability(sizes.find((s) => s.label === label), variants[vi])
   const firstFree = (vi: number) => sizes.find((s) => !avail(vi, s.label).soldOut)?.label ?? ""
-  const [size, setSize] = React.useState(() => firstFree(Math.min(Math.max(defaultVariant, 0), Math.max(count - 1, 0))))
+  const [size, setSize] = React.useState(() =>
+    defaultSize && !avail(initialActive, defaultSize).soldOut ? defaultSize : firstFree(initialActive),
+  )
   const [cart, setCart] = React.useState("idle" as "idle" | "busy" | "done")
   const cartTimers = React.useRef([] as number[])
   const [vZoom, setVZoom] = React.useState(false)
   const [hintSeen, setHintSeen] = React.useState(false)
-  const [liked, setLiked] = React.useState(false)
+  const [internalLiked, setInternalLiked] = React.useState(false)
+  const liked = controlledLiked !== undefined ? controlledLiked : internalLiked
   const [likeMsg, setLikeMsg] = React.useState("")
   const [toastNote, setToastNote] = React.useState("")
   const [viewer, setViewer] = React.useState(null as number | null)
@@ -233,6 +253,8 @@ export default function SneakerProductHero({
   const stats = sizeStats(
     sizes.find((s) => s.label === size),
     { price, rating, reviews },
+    variants[active],
+    size,
   )
 
   const shoeRefs = React.useRef([] as (HTMLElement | null)[])
@@ -388,7 +410,11 @@ export default function SneakerProductHero({
     if (next === prev) return
     setActive(next)
     shown.current = next
-    if (avail(next, size).soldOut) setSize(firstFree(next))
+    const free = firstFree(next)
+    const nextSize = avail(next, size).soldOut && free ? free : size
+    if (nextSize !== size) setSize(nextSize)
+    const nextVariant = variants[next]
+    if (nextVariant) onActiveChange?.({ variant: nextVariant, size: nextSize })
     const reduce = prefersReduced()
     const words = wordRefs.current
     if (use3DBottle) {
@@ -459,11 +485,21 @@ export default function SneakerProductHero({
     setThumbSet(next)
   }
 
-  const like = () => {
+  const like = async () => {
     const next = !liked
-    setLiked(next)
-    setLikeMsg(next ? "Saved to favourites" : "Removed from favourites")
-    onLikeChange?.(next)
+    let accepted = true
+    let customMessage: string | undefined
+    if (onLikeChange) {
+      const outcome = await onLikeChange(next)
+      if (typeof outcome === "boolean") {
+        accepted = outcome
+      } else if (outcome && typeof outcome === "object") {
+        accepted = outcome.ok
+        customMessage = outcome.message
+      }
+    }
+    if (accepted && controlledLiked === undefined) setInternalLiked(next)
+    setLikeMsg(customMessage ?? (next ? "Saved to favourites" : "Removed from favourites"))
     const from = likeRef.current
     const pill = pillRef.current
     if (!from || !pill) return
@@ -477,6 +513,7 @@ export default function SneakerProductHero({
       .timeline()
       .fromTo(pill, { autoAlpha: 0, y: 6, scale: 0.9 }, { autoAlpha: 1, y: 0, scale: 1, duration: 0.35, ease: "back.out(2)" })
       .to(pill, { autoAlpha: 0, y: -10, duration: 0.4, ease: "power2.in" }, "+=1.1")
+    if (!accepted) return
     gsap.fromTo(from.firstElementChild, { scale: next ? 0.5 : 1.2 }, { scale: 1, duration: 0.55, ease: "back.out(3)" })
     const burst = burstRef.current
     if (!next || !burst) return
@@ -500,7 +537,12 @@ export default function SneakerProductHero({
   }
 
   const addToCart = () => {
-    if (cart !== "idle" || avail(shown.current, size).soldOut) return
+    if (cart !== "idle" || avail(shown.current, size).soldOut || cartLimitReached) return
+    const variant = variants[shown.current]
+    if (variant && onAddToCart) {
+      const result = onAddToCart({ variant, size, price: stats.price })
+      if (result === false) return
+    }
     setCart("done")
     showToast()
     cartTimers.current.push(window.setTimeout(() => setCart("idle"), 1100))
@@ -508,7 +550,6 @@ export default function SneakerProductHero({
 
   const showToast = () => {
     const variant = variants[shown.current]
-    if (variant) onAddToCart?.({ variant, size, price: stats.price })
     setToastNote(variant ? `${variant.name} · ${size}` : "")
     const t = toastRef.current
     if (!t) return
@@ -947,7 +988,11 @@ export default function SneakerProductHero({
                 aria-pressed={size === s.label}
                 disabled={avail(active, s.label).soldOut}
                 aria-label={avail(active, s.label).soldOut ? `${s.label}, sold out` : `${s.label}`}
-                onClick={() => setSize(s.label)}
+                onClick={() => {
+                  setSize(s.label)
+                  const cur = variants[active]
+                  if (cur) onActiveChange?.({ variant: cur, size: s.label })
+                }}
               >
                 {s.label}
               </button>
@@ -986,8 +1031,8 @@ export default function SneakerProductHero({
             ))}
           </div>
           <div className="snp-actions">
-            <button type="button" className="snp-cta" data-state={cart} onClick={addToCart} disabled={here.soldOut} aria-live="polite">
-              <span className="snp-cta-idle">{here.soldOut ? "SOLD OUT" : "ADD TO CART"}</span>
+            <button type="button" className="snp-cta" data-state={cart} onClick={addToCart} disabled={here.soldOut || cartLimitReached} aria-live="polite">
+              <span className="snp-cta-idle">{here.soldOut ? "SOLD OUT" : cartLimitReached ? "CART LIMIT REACHED" : "ADD TO CART"}</span>
               <span className="snp-cta-busy" aria-hidden="true">
                 <i />
               </span>

@@ -7,7 +7,9 @@ const pagination = {
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20)
 };
+/** @type {readonly ["pending", "processing", "shipped", "delivered", "cancelled", "on_hold"]} */
 const fulfillmentStates = ["pending", "processing", "shipped", "delivered", "cancelled", "on_hold"];
+/** @type {readonly ["unpaid", "pending", "paid", "failed", "partially_refunded", "refunded"]} */
 const paymentStates = ["unpaid", "pending", "paid", "failed", "partially_refunded", "refunded"];
 const optionalNote = z.string().trim().max(500).optional();
 const shipmentInput = z.object({
@@ -18,9 +20,9 @@ const shipmentInput = z.object({
   note: optionalNote
 }).strict();
 
-function fixtureMode(config) {
-  if (config.production) {
-    throw new ApiError(501, "SHIPPING_UNAVAILABLE", "Shipment changes are unavailable for live orders.");
+function assertDbReady() {
+  if (mongoose.connection.readyState !== 1) {
+    throw new ApiError(503, "SERVICE_UNAVAILABLE", "MongoDB is not connected.");
   }
 }
 
@@ -28,25 +30,33 @@ function orderMissing() {
   return new ApiError(404, "ORDER_NOT_FOUND", "Order not found.");
 }
 
-function fixtureOrder(order) {
-  if (!order) throw orderMissing();
-  if (!order.isDevelopmentFixture) {
-    throw new ApiError(501, "SHIPPING_UNAVAILABLE", "Only development fixture orders can be updated.");
-  }
-  return order;
-}
-
 function conflict(message) {
   return new ApiError(409, "INVALID_ORDER_STATE", message);
 }
 
+/**
+ * @param {any} order
+ * @returns {Array<{ lineId: any; inventoryId: any; quantity: number }>}
+ */
+function allocationList(order) {
+  return Array.isArray(order?.allocations) ? Array.from(order.allocations) : [];
+}
+
+/**
+ * @param {Record<string, any>} shipment
+ */
 function shipmentView(shipment) {
   const { _id, orderId, carrier, trackingId, trackingUrl, status, shippedAt, deliveredAt, events } = shipment;
   return { id: String(_id), orderId: String(orderId), carrier, trackingId, trackingUrl, status, shippedAt, deliveredAt,
-    events: events.map(({ status: eventStatus, at }) => ({ status: eventStatus, at })) };
+    events: (events || []).map(({ status: eventStatus, at }) => ({ status: eventStatus, at })) };
 }
 
-function orderView(order, { shipments, staff = false } = {}) {
+/**
+ * @param {Record<string, any>} order
+ * @param {{ shipments?: Record<string, any>[]; staff?: boolean }} [options]
+ */
+function orderView(order, options = {}) {
+  const { shipments, staff = false } = options;
   const { _id, reference, items, currency, subtotalPaise, shippingPaise, discountPaise, totalPaise,
     paymentStatus, fulfillmentStatus, createdAt, isDevelopmentFixture, shippingAddress, guestEmail, statusHistory } = order;
   return {
@@ -54,11 +64,20 @@ function orderView(order, { shipments, staff = false } = {}) {
     paymentStatus, fulfillmentStatus, createdAt, isDevelopmentFixture,
     ...(staff ? { shippingAddress, guestEmail } : {}),
     ...(shipments ? { shipments: shipments.map(shipmentView),
-      timeline: statusHistory.map(({ status, at }) => ({ status, at })) } : {})
+      timeline: (statusHistory || []).map(({ status, at }) => ({ status, at })) } : {})
   };
 }
 
-async function pagedOrders(filter, { page, limit }, staff, res) {
+/**
+ * @param {Record<string, any>} filter
+ * @param {{ page?: number; limit?: number }} pageInput
+ * @param {boolean} staff
+ * @param {any} res
+ */
+async function pagedOrders(filter, pageInput, staff, res) {
+  assertDbReady();
+  const page = pageInput.page ?? 1;
+  const limit = pageInput.limit ?? 20;
   const [orders, total] = await Promise.all([
     Order.find(filter).sort({ createdAt: -1, _id: 1 }).skip((page - 1) * limit).limit(limit).lean(),
     Order.countDocuments(filter)
@@ -67,6 +86,7 @@ async function pagedOrders(filter, { page, limit }, staff, res) {
 }
 
 async function orderDetails(filter, staff, res) {
+  assertDbReady();
   const order = await Order.findOne(filter).lean();
   if (!order) throw orderMissing();
   const shipments = await Shipment.find({ orderId: order._id }).sort({ createdAt: -1, _id: 1 }).lean();
@@ -102,9 +122,10 @@ export function orderHandlers(config) {
       return orderDetails(filter, true, res);
     },
     async processing(req, res) {
+      assertDbReady();
       const { status, note } = z.object({ status: z.literal("processing"), note: optionalNote }).strict().parse(req.body);
       const filter = { _id: req.params.id, ...(config.production ? { isDevelopmentFixture: false } : {}) };
-      const existing = await Order.findOne(filter);
+      const existing = await Order.findOne(filter).select("_id").lean();
       if (!existing) throw orderMissing();
       const order = await Order.findOneAndUpdate({ ...filter, fulfillmentStatus: "pending" },
         { $set: { fulfillmentStatus: status }, $push: { statusHistory: { status, note, actorId: req.user._id } } },
@@ -113,14 +134,18 @@ export function orderHandlers(config) {
       return send(res, orderView(order, { staff: true }));
     },
     async ship(req, res) {
+      assertDbReady();
       const { note, ...tracking } = shipmentInput.parse(req.body);
       const shipment = await mongoose.connection.transaction(async (session) => {
         const order = await Order.findOne({ _id: req.params.id, ...(config.production ? { isDevelopmentFixture: false } : {}) }).session(session);
         if (!order) throw orderMissing();
         if (order.fulfillmentStatus !== "processing") throw conflict("The order must be processing.");
-        const inventoryIds = order.allocations.map((allocation) => String(allocation.inventoryId));
-        const availableLots = await Inventory.countDocuments({ _id: { $in: inventoryIds }, status: "available" }).session(session);
-        if (availableLots !== new Set(inventoryIds).size) throw conflict("An allocated batch is held or missing.");
+        const allocations = allocationList(order);
+        const inventoryIds = allocations.map((allocation) => String(allocation.inventoryId));
+        if (inventoryIds.length > 0) {
+          const availableLots = await Inventory.countDocuments({ _id: { $in: inventoryIds }, status: "available" }).session(session);
+          if (availableLots !== new Set(inventoryIds).size) throw conflict("An allocated batch is held or missing.");
+        }
         const at = new Date();
         const actorId = req.user._id;
         const event = { status: "shipped", at, note, actorId };
@@ -128,13 +153,14 @@ export function orderHandlers(config) {
         order.statusHistory.push(event);
         await order.save({ session });
         const [created] = await Shipment.create([{ ...tracking, orderId: order._id, status: "shipped", shippedAt: at,
-          events: [event], lines: order.allocations.map(({ lineId, inventoryId, quantity }) =>
+          events: [event], lines: allocations.map(({ lineId, inventoryId, quantity }) =>
             ({ lineId, inventoryId, quantity })) }], { session });
         return created;
       });
       return send(res, shipmentView(shipment), { status: 201 });
     },
     async deliver(req, res) {
+      assertDbReady();
       const { note } = z.object({ status: z.literal("delivered"), note: optionalNote }).strict().parse(req.body);
       const shipment = await mongoose.connection.transaction(async (session) => {
         const tracking = await Shipment.findById(req.params.id).session(session);

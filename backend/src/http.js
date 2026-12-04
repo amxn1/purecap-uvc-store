@@ -31,7 +31,13 @@ export function requestLogger(req, res, next) {
   next();
 }
 
-export function send(res, data, { status = 200, meta } = {}) {
+/**
+ * @param {any} res
+ * @param {unknown} data
+ * @param {{ status?: number; meta?: Record<string, unknown> }} [options]
+ */
+export function send(res, data, options = {}) {
+  const { status = 200, meta } = options;
   return res.status(status).json(meta ? { data, meta } : { data });
 }
 
@@ -68,6 +74,9 @@ export function handleError(error, req, res, next) {
   } else if (error.type === "entity.parse.failed" || error.type === "entity.too.large") {
     status = error.status;
     result = { code: "INVALID_BODY", message: "Provide a valid JSON request body within the size limit." };
+  } else if (error.name === "ValidationError" || error.name === "CastError") {
+    status = 400;
+    result = { code: "INVALID_INPUT", message: error.name === "ValidationError" ? error.message : "Invalid identifier." };
   } else if (error.code === 11000) {
     status = 409;
     result = { code: "CONFLICT", message: "The record conflicts with an existing entry." };

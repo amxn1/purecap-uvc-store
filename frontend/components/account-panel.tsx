@@ -3,28 +3,48 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, Heart, LogOut, MapPin, Package, Plus, UserRound } from "lucide-react";
+import { ArrowLeft, ArrowRight, Heart, LogOut, MapPin, Package, Pencil, Plus, UserRound } from "lucide-react";
 import { api, errorMessage, post } from "@/lib/api";
 import { useResource } from "@/lib/resource";
 import { OrderSummary, OrderTable, type Order } from "./order-details";
-import { useStore } from "./store-state";
+import { useStore, type Session } from "./store-state";
 
-export const accountSections = ["orders", "addresses", "wishlist"] as const;
+export const accountSections = ["orders", "addresses", "wishlist", "profile"] as const;
 type Section = typeof accountSections[number];
-type Address = { id: string; name: string; phone: string; line1: string; city: string; state: string; pincode: string };
+type Address = { id: string; name: string; phone: string; line1: string; line2?: string; city: string; state: string; pincode: string };
 type Wish = { variantId: string; slug: string; title: string; color: string };
+type Profile = Session["user"];
 
-const headings: Record<Section, string> = { orders: "Orders", addresses: "Saved addresses", wishlist: "Wishlist" };
-const sectionIcons = { orders: Package, addresses: MapPin, wishlist: Heart };
+const headings: Record<Section, string> = { orders: "Orders", addresses: "Saved addresses", wishlist: "Wishlist", profile: "Profile" };
+const sectionIcons = { orders: Package, addresses: MapPin, wishlist: Heart, profile: UserRound };
+
+function addressPayload(form: HTMLFormElement, includeEmptyLine2 = false) {
+  const fields = new FormData(form);
+  const line2 = String(fields.get("line2") || "").trim();
+  return {
+    name: String(fields.get("name") || "").trim(),
+    phone: String(fields.get("phone") || "").trim(),
+    line1: String(fields.get("line1") || "").trim(),
+    ...(line2 || includeEmptyLine2 ? { line2 } : {}),
+    city: String(fields.get("city") || "").trim(),
+    state: String(fields.get("state") || "").trim(),
+    pincode: String(fields.get("pincode") || "").trim(),
+  };
+}
 
 export function AccountPanel({ section = "orders", orderId }: { section?: Section; orderId?: string }) {
   const { customer, restoring, setSession } = useStore();
   const [revision, setRevision] = useState(0);
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
+  const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
   const router = useRouter();
-  const path = section === "orders" ? (orderId ? `/orders/${encodeURIComponent(orderId)}` : "/orders") : `/account/${section}`;
-  const result = useResource<Order[] | Order | Address[] | Wish[]>(customer ? path : null, customer?.accessToken, revision);
+  const path = section === "orders"
+    ? (orderId ? `/orders/${encodeURIComponent(orderId)}` : "/orders")
+    : section === "profile"
+      ? "/account"
+      : `/account/${section}`;
+  const result = useResource<Order[] | Order | Address[] | Wish[] | Profile>(customer ? path : null, customer?.accessToken, revision);
 
   async function logout() {
     setMessage("");
@@ -35,12 +55,13 @@ export function AccountPanel({ section = "orders", orderId }: { section?: Sectio
     } catch (error) { setMessage(errorMessage(error)); }
   }
 
-  async function change(method: "POST" | "DELETE", path: string, body?: unknown) {
+  async function change(method: "POST" | "PATCH" | "DELETE", targetPath: string, body?: unknown, successMessage = "") {
     setWorking(true);
     setMessage("");
     try {
-      await api(path, { method, token: customer?.accessToken, body: body === undefined ? undefined : JSON.stringify(body) });
+      await api(targetPath, { method, token: customer?.accessToken, body: body === undefined ? undefined : JSON.stringify(body) });
       setRevision((value) => value + 1);
+      if (successMessage) setMessage(successMessage);
       return true;
     } catch (error) {
       setMessage(errorMessage(error));
@@ -51,7 +72,36 @@ export function AccountPanel({ section = "orders", orderId }: { section?: Sectio
   async function addAddress(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    if (await change("POST", "/account/addresses", Object.fromEntries(new FormData(form)))) form.reset();
+    if (await change("POST", "/account/addresses", addressPayload(form), "Address saved.")) form.reset();
+  }
+
+  async function saveAddress(id: string, event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const ok = await change("PATCH", `/account/addresses/${encodeURIComponent(id)}`, addressPayload(event.currentTarget, true), "Address updated.");
+    if (ok) setEditingAddressId(null);
+  }
+
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!customer) return;
+    const fields = new FormData(event.currentTarget);
+    const name = String(fields.get("name") || "").trim();
+    setWorking(true);
+    setMessage("");
+    try {
+      const { data: updatedUser } = await api<Profile>("/account", {
+        method: "PATCH",
+        token: customer.accessToken,
+        body: JSON.stringify({ name }),
+      });
+      setSession("customer", { ...customer, user: updatedUser });
+      setRevision((value) => value + 1);
+      setMessage("Profile updated.");
+    } catch (error) {
+      setMessage(errorMessage(error));
+    } finally {
+      setWorking(false);
+    }
   }
 
   if (restoring) return <section className="container page-section customer-account" role="status">Checking your session…</section>;
@@ -62,6 +112,9 @@ export function AccountPanel({ section = "orders", orderId }: { section?: Sectio
   </div></section>;
 
   const SectionIcon = sectionIcons[section];
+  const profileData = section === "profile" && result.data && !Array.isArray(result.data) && "email" in result.data
+    ? result.data as Profile
+    : customer.user;
 
   return <section className="container page-section customer-account">
     <header className="page-intro account-intro">
@@ -83,19 +136,50 @@ export function AccountPanel({ section = "orders", orderId }: { section?: Sectio
         {result.error && <p className="notice" role="status">{result.error}</p>}
         {message && <p className="notice" role="status">{message}</p>}
         {section === "orders" && Array.isArray(result.data) && <OrderTable orders={result.data as Order[]} basePath="/account/orders" />}
-        {section === "orders" && orderId && result.data && !Array.isArray(result.data) && <OrderSummary order={result.data} />}
+        {section === "orders" && orderId && result.data && !Array.isArray(result.data) && <OrderSummary order={result.data as Order} />}
         {section === "addresses" && <>
-          {Array.isArray(result.data) && (result.data.length ? <ul className="stack-list account-records">{(result.data as Address[]).map((address) => <li key={address.id}>
-            <div><strong>{address.name}</strong><p>{address.line1}, {address.city}, {address.state} {address.pincode}</p></div>
-            <button type="button" className="text-link bare" disabled={working} onClick={() => change("DELETE", `/account/addresses/${address.id}`)}>Remove</button>
+          {Array.isArray(result.data) && (result.data.length ? <ul className="stack-list account-records">{(result.data as Address[]).map((address) => <li key={address.id} style={{ flexDirection: "column", alignItems: "stretch" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+              <div>
+                <strong>{address.name}</strong>
+                <p>{address.line1}{address.line2 ? `, ${address.line2}` : ""}, {address.city}, {address.state} {address.pincode} · {address.phone}</p>
+              </div>
+              <div className="button-row">
+                <button
+                  type="button"
+                  className="text-link bare"
+                  disabled={working}
+                  onClick={() => setEditingAddressId((cur) => cur === address.id ? null : address.id)}
+                >
+                  <Pencil size={14} aria-hidden="true" /> {editingAddressId === address.id ? "Cancel" : "Edit"}
+                </button>
+                <button type="button" className="text-link bare" disabled={working} onClick={() => change("DELETE", `/account/addresses/${encodeURIComponent(address.id)}`, undefined, "Address removed.")}>Remove</button>
+              </div>
+            </div>
+            {editingAddressId === address.id && (
+              <form className="stack-form" style={{ marginTop: "12px", maxWidth: "460px" }} onSubmit={(e) => saveAddress(address.id, e)}>
+                <label>Name<input name="name" defaultValue={address.name} autoComplete="name" maxLength={100} required /></label>
+                <label>Phone<input name="phone" type="tel" defaultValue={address.phone} autoComplete="tel" minLength={6} maxLength={20} required /></label>
+                <label>Address line 1<input name="line1" defaultValue={address.line1} autoComplete="address-line1" maxLength={200} required /></label>
+                <label>Address line 2 (optional)<input name="line2" defaultValue={address.line2 ?? ""} autoComplete="address-line2" maxLength={200} /></label>
+                <label>City<input name="city" defaultValue={address.city} autoComplete="address-level2" maxLength={100} required /></label>
+                <label>State<input name="state" defaultValue={address.state} autoComplete="address-level1" maxLength={100} required /></label>
+                <label>PIN code<input name="pincode" defaultValue={address.pincode} autoComplete="postal-code" pattern="[1-9][0-9]{5}" maxLength={6} required /></label>
+                <div className="button-row">
+                  <button className="button small" disabled={working}>Save changes</button>
+                  <button type="button" className="button secondary small" onClick={() => setEditingAddressId(null)}>Cancel</button>
+                </div>
+              </form>
+            )}
           </li>)}</ul> : <p className="muted">No saved addresses.</p>)}
           <details className="account-address-form"><summary><Plus size={18} aria-hidden="true" /> Add an address</summary>
             <form className="stack-form" onSubmit={addAddress}>
-              <label>Name<input name="name" autoComplete="name" required /></label>
-              <label>Phone<input name="phone" type="tel" autoComplete="tel" required /></label>
-              <label>Address<input name="line1" autoComplete="address-line1" required /></label>
-              <label>City<input name="city" autoComplete="address-level2" required /></label>
-              <label>State<input name="state" autoComplete="address-level1" required /></label>
+              <label>Name<input name="name" autoComplete="name" maxLength={100} required /></label>
+              <label>Phone<input name="phone" type="tel" autoComplete="tel" minLength={6} maxLength={20} required /></label>
+              <label>Address line 1<input name="line1" autoComplete="address-line1" maxLength={200} required /></label>
+              <label>Address line 2 (optional)<input name="line2" autoComplete="address-line2" maxLength={200} /></label>
+              <label>City<input name="city" autoComplete="address-level2" maxLength={100} required /></label>
+              <label>State<input name="state" autoComplete="address-level1" maxLength={100} required /></label>
               <label>PIN code<input name="pincode" autoComplete="postal-code" pattern="[1-9][0-9]{5}" maxLength={6} required /></label>
               <button className="button" disabled={working}>Save address</button>
             </form>
@@ -103,8 +187,15 @@ export function AccountPanel({ section = "orders", orderId }: { section?: Sectio
         </>}
         {section === "wishlist" && Array.isArray(result.data) && (result.data.length ? <ul className="stack-list account-records">{(result.data as Wish[]).map((item) => <li key={item.variantId}>
           <Link className="text-link" href={`/products/${item.slug}`}>{item.title} · {item.color}</Link>
-          <button type="button" className="text-link bare" disabled={working} onClick={() => change("DELETE", `/account/wishlist/${item.variantId}`)}>Remove</button>
+          <button type="button" className="text-link bare" disabled={working} onClick={() => change("DELETE", `/account/wishlist/${encodeURIComponent(item.variantId)}`, undefined, "Removed from wishlist.")}>Remove</button>
         </li>)}</ul> : <p className="muted">Your wishlist is empty. <Link className="text-link" href="/shop">Browse bottles</Link></p>)}
+        {section === "profile" && (
+          <form key={profileData.name} className="stack-form" style={{ maxWidth: "460px" }} onSubmit={saveProfile}>
+            <label>Email<input type="email" value={profileData.email} disabled /></label>
+            <label>Full name<input name="name" defaultValue={profileData.name} autoComplete="name" minLength={1} maxLength={100} required /></label>
+            <button className="button" disabled={working}>{working ? "Saving…" : "Save profile"}</button>
+          </form>
+        )}
       </section>
     </div>
   </section>;

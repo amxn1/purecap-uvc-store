@@ -6,7 +6,7 @@ const config = getConfig();
 const app = createApp(config);
 
 if (config.mongoUri) {
-  ensureDbConnection(config).catch(() => {});
+  ensureDbConnection(config.mongoUri).catch(() => {});
 }
 
 export default app;

@@ -261,6 +261,31 @@
   white-space: nowrap;
 }
 
+.hero-cms-caption {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(92 * var(--n));
+  width: min(560px, calc(100vw - 140px));
+  text-align: center;
+  text-shadow: 0 1px 8px rgba(45, 55, 48, 0.24);
+  pointer-events: none;
+}
+
+.hero-cms-title {
+  margin: 0;
+  font-size: calc(16 * var(--n));
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.hero-cms-desc {
+  margin: calc(4 * var(--n)) 0 0;
+  font-size: calc(13 * var(--n));
+  opacity: 0.92;
+  line-height: 1.4;
+}
+
 .hero-arrow {
   position: absolute;
   bottom: calc(30 * var(--n));
@@ -319,6 +344,19 @@
     font-size: 15px;
     bottom: 22px;
     padding: 10px 16px;
+  }
+
+  .hero-cms-caption {
+    bottom: 66px;
+    width: min(320px, calc(100vw - 128px));
+  }
+
+  .hero-cms-title {
+    font-size: 13px;
+  }
+
+  .hero-cms-desc {
+    font-size: 11px;
   }
 
   .hero-arrow {

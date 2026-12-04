@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Product } from "@/lib/catalog";
+import type { HomeContent, Product } from "@/lib/catalog";
 import { PureCapBottle3D } from "./purecap-bottle-3d";
 import { useStore } from "./store-state";
 
@@ -23,6 +23,7 @@ type FloatingPiece = {
 
 type BottleSlide = {
   id: string;
+  slug: string;
   name: string;
   backdrop: string;
   bottleColor: string;
@@ -35,6 +36,7 @@ type BottleSlide = {
 const SLIDES: BottleSlide[] = [
   {
     id: "one",
+    slug: "purecap-one",
     name: "PureCap One",
     backdrop: "#9BB89F",
     bottleColor: "#2d4c37",
@@ -53,6 +55,7 @@ const SLIDES: BottleSlide[] = [
   },
   {
     id: "pro",
+    slug: "purecap-pro",
     name: "PureCap Pro",
     backdrop: "#9EB4C7",
     bottleColor: "#39566e",
@@ -71,6 +74,7 @@ const SLIDES: BottleSlide[] = [
   },
   {
     id: "mini",
+    slug: "purecap-mini",
     name: "PureCap Mini",
     backdrop: "#E8D494",
     bottleColor: "#e2b22c",
@@ -89,6 +93,7 @@ const SLIDES: BottleSlide[] = [
   },
   {
     id: "go",
+    slug: "purecap-go",
     name: "PureCap Go",
     backdrop: "#E3A9B4",
     bottleColor: "#9c5666",
@@ -170,7 +175,7 @@ const HERO_ORDER: Record<string, number> = {
   "purecap-go": 3,
 };
 
-export function BottleHeroSlider({ initialProducts = [] }: { initialProducts?: Product[] }) {
+export function BottleHeroSlider({ initialProducts = [], homeContent }: { initialProducts?: Product[]; homeContent?: HomeContent }) {
   const { cart, customer } = useStore();
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
@@ -185,6 +190,7 @@ export function BottleHeroSlider({ initialProducts = [] }: { initialProducts?: P
         const v = p.variants[0];
         return {
           id: p.id,
+          slug: p.slug,
           name: p.title,
           backdrop: p.backdropColor || template.backdrop,
           bottleColor: v?.colorCode || template.bottleColor,
@@ -197,12 +203,22 @@ export function BottleHeroSlider({ initialProducts = [] }: { initialProducts?: P
     return dbSlides.length > 0 ? dbSlides : SLIDES;
   }, [initialProducts]);
 
-  const [active, setActive] = useState(0);
+  const initialSlideIndex = useMemo(() => {
+    const target = homeContent?.hero?.productSlug?.trim();
+    if (!target) return 0;
+    const found = slides.findIndex((slide) => slide.slug === target);
+    return found >= 0 ? found : 0;
+  }, [homeContent?.hero?.productSlug, slides]);
+
+  const cmsHeroTitle = !homeContent?.isDemo ? homeContent?.hero?.title?.trim() : "";
+  const cmsHeroDescription = !homeContent?.isDemo ? homeContent?.hero?.description?.trim() : "";
+
+  const [active, setActive] = useState(initialSlideIndex);
   const [wordStyles, setWordStyles] = useState<{ fontSize: string; letterSpacing: string; top: string }[]>(() =>
     slides.map(() => ({ fontSize: "calc(370 * var(--u))", letterSpacing: "0.005em", top: "calc(217 * var(--u))" }))
   );
 
-  const activeRef = useRef(0);
+  const activeRef = useRef(initialSlideIndex);
   const busyRef = useRef(false);
   const lastInteractRef = useRef(0);
   const slideRefs = useRef<(HTMLElement | null)[]>([]);
@@ -274,7 +290,7 @@ export function BottleHeroSlider({ initialProducts = [] }: { initialProducts?: P
 
     setWordStyles(nextWordStyles);
     requestAnimationFrame(() => updateUnderline(activeRef.current, true));
-  }, [updateUnderline]);
+  }, [slides, updateUnderline]);
 
   const goTo = useCallback(
     (targetIndex: number, dirOverride?: 1 | -1) => {
@@ -371,7 +387,7 @@ export function BottleHeroSlider({ initialProducts = [] }: { initialProducts?: P
   );
 
   useEffect(() => {
-    const firstSlide = slideRefs.current[0];
+    const firstSlide = slideRefs.current[initialSlideIndex];
     if (firstSlide) {
       firstSlide.style.display = "block";
       firstSlide.style.zIndex = "2";
@@ -401,7 +417,7 @@ export function BottleHeroSlider({ initialProducts = [] }: { initialProducts?: P
       }
 
       const frameW = 1440 * unitPxRef.current;
-      const firstLayers = layerRefs.current[0] || {};
+      const firstLayers = layerRefs.current[initialSlideIndex] || {};
       const keys: LayerKey[] = ["word", "shadow", "bottle", "fruit", "corner"];
       keys.forEach((k) => {
         const el = firstLayers[k];
@@ -435,7 +451,7 @@ export function BottleHeroSlider({ initialProducts = [] }: { initialProducts?: P
       window.clearTimeout(failsafe);
       window.removeEventListener("resize", layoutScene);
     };
-  }, [layoutScene]);
+  }, [initialSlideIndex, layoutScene]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -669,6 +685,13 @@ export function BottleHeroSlider({ initialProducts = [] }: { initialProducts?: P
             <path d="M24 14H4 M12 6l-8 8 8 8" />
           </svg>
         </button>
+
+        {(cmsHeroTitle || cmsHeroDescription) && (
+          <div className="hero-cms-caption">
+            {cmsHeroTitle && <p className="hero-cms-title">{cmsHeroTitle}</p>}
+            {cmsHeroDescription && <p className="hero-cms-desc">{cmsHeroDescription}</p>}
+          </div>
+        )}
 
         <Link ref={shopBtnRef} href={(slides[active] ?? slides[0]).href} className="hero-shop-now is-hidden">
           SHOP NOW
