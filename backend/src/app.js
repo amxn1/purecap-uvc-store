@@ -10,16 +10,9 @@ import { catalogHandlers } from "./catalog.js";
 import { getConfig } from "./config.js";
 import { customerCommerce } from "./customer.js";
 import { ensureDbConnection } from "./db.js";
-import { ApiError, handleError, objectId, paymentsDisabled, requestId, requestLogger, send, slug, unavailable } from "./http.js";
+import { ApiError, handleError, objectId, paymentsDisabled, requestId, requestLogger, send, slug } from "./http.js";
 import { orderHandlers } from "./orders.js";
 import { publicExtrasHandlers } from "./public-extras.js";
-
-const staffPlaceholders = [
-  ["get", "/products/:id", "catalog:read"],
-  ["get", "/products/:id/variants", "catalog:read"],
-  ["post", "/products/:id/variants", "catalog:write"], ["patch", "/variants/:id", "catalog:write"],
-  ["delete", "/variants/:id", "catalog:write"]
-];
 
 function validatePathParams(req, _res, next) {
   for (const [name, value] of Object.entries(req.params)) {
@@ -55,11 +48,17 @@ function adminRouter(config) {
   router.patch("/shipments/:id", permit("shipments:write"), validatePathParams, orders.deliver);
   router.post("/orders/:id/refunds", permit("refunds:write"), validatePathParams, paymentsDisabled);
   router.get("/products", permit("catalog:read"), catalog.adminList);
+  router.get("/products/:id", permit("catalog:read"), validatePathParams, catalog.adminGet);
   router.post("/products", permit("catalog:write"), catalog.adminCreate);
   router.patch("/products/:id", permit("catalog:write"), validatePathParams, catalog.adminUpdate);
   router.delete("/products/:id", permit("catalog:write"), validatePathParams, catalog.adminDelete);
+  router.get("/products/:id/variants", permit("catalog:read"), validatePathParams, catalog.adminListVariants);
+  router.post("/products/:id/variants", permit("catalog:write"), validatePathParams, catalog.adminCreateVariant);
+  router.patch("/variants/:id", permit("catalog:write"), validatePathParams, catalog.adminUpdateVariant);
+  router.delete("/variants/:id", permit("catalog:write"), validatePathParams, catalog.adminDeleteVariant);
   router.post("/media/sign", permit("media:write"), crud.signMedia);
   router.get("/inventory", permit("inventory:read"), crud.listInventory);
+  router.post("/inventory", permit("inventory:write"), crud.createInventory);
   router.patch("/inventory/:id", permit("inventory:write"), validatePathParams, crud.patchInventory);
   router.post("/inventory/:id/hold", permit("inventory:quality"), validatePathParams, crud.holdInventory);
   router.post("/inventory/:id/release", permit("inventory:quality"), validatePathParams, crud.releaseInventory);
@@ -78,12 +77,11 @@ function adminRouter(config) {
   router.get("/support", permit("support:read"), crud.listSupport);
   router.post("/support", permit("support:write"), crud.createSupport);
   router.patch("/support/:id", permit("support:write"), validatePathParams, crud.patchSupport);
+  router.post("/notifications/abandoned-carts", requireSuperAdmin, crud.triggerAbandonedCarts);
   router.get("/staff", requireSuperAdmin, crud.listStaff);
   router.post("/staff", requireSuperAdmin, crud.createStaff);
   router.patch("/staff/:id", requireSuperAdmin, validatePathParams, crud.patchStaff);
-  for (const [method, path, permission] of staffPlaceholders) {
-    router[method](path, permit(permission), validatePathParams, unavailable);
-  }
+  router.get("/audit", requireSuperAdmin, crud.listAudit);
   return router;
 }
 

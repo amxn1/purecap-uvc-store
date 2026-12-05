@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import { z } from "zod";
-import { ApiError, send } from "./http.js";
+import { recordAudit } from "./audit.js";
+import { ApiError, objectId, send } from "./http.js";
 import {
+  AuditEvent,
   Coupon,
   HomepageContent,
   Inventory,
@@ -11,10 +13,12 @@ import {
   Product,
   RefreshSession,
   Review,
+  Shipment,
   SupportTicket,
   User,
   Variant,
 } from "./models/index.js";
+import { dispatchAbandonedCartReminders } from "./notifications.js";
 
 function assertDbReady() {
   if (mongoose.connection.readyState !== 1) {
@@ -35,9 +39,19 @@ async function syncProductRating(productId) {
   );
 }
 
+const inventoryCreate = z.object({
+  variantId: objectId,
+  kind: z.enum(["sellable", "spare"]).default("sellable"),
+  lotCode: z.string().trim().min(1).max(100),
+  onHand: z.coerce.number().int().min(0).max(1_000_000),
+  lowStockThreshold: z.coerce.number().int().min(0).max(10_000).default(5),
+  reason: z.string().trim().max(500).optional(),
+}).strict();
+
 const inventoryPatch = z.object({
   onHand: z.coerce.number().int().min(0).max(1_000_000).optional(),
   lowStockThreshold: z.coerce.number().int().min(0).max(10_000).optional(),
+  kind: z.enum(["sellable", "spare"]).optional(),
   reason: z.string().trim().max(500).optional(),
 }).strict();
 
@@ -52,9 +66,13 @@ const couponFields = {
   value: z.coerce.number().int().min(1).max(10_000_000),
   minSubtotalPaise: z.coerce.number().int().min(0).optional(),
   minOrderPaise: z.coerce.number().int().min(0).optional(),
+  usageLimit: z.coerce.number().int().min(1).max(1_000_000).nullable().optional(),
   active: z.boolean().default(true),
+  startsAt: z.string().datetime().nullable().optional(),
   endsAt: z.string().datetime().nullable().optional(),
   expiresAt: z.string().datetime().nullable().optional(),
+  productIds: z.array(objectId).max(50).optional(),
+  variantIds: z.array(objectId).max(50).optional(),
 };
 const couponCreate = z.object(couponFields).strict().refine(
   (data) => !(data.type === "percent" && data.value > 100),
@@ -73,7 +91,10 @@ function couponView(c) {
     value: c.value,
     minSubtotalPaise: c.minSubtotalPaise ?? 0,
     minOrderPaise: c.minSubtotalPaise ?? 0,
+    usageLimit: c.usageLimit ?? null,
+    redeemedCount: c.redeemedCount ?? 0,
     active: c.active,
+    startsAt: c.startsAt ?? null,
     endsAt: c.endsAt ?? null,
     expiresAt: c.endsAt ?? null,
   };
@@ -89,6 +110,10 @@ const homeSchema = z.object({
     description: z.string().trim().max(400).optional(),
     productSlug: z.string().trim().max(100).optional(),
   }).optional(),
+  features: z.array(z.object({
+    title: z.string().trim().min(1).max(120),
+    description: z.string().trim().min(1).max(300),
+  })).max(8).optional(),
   testimonials: z.array(z.object({
     quote: z.string().trim().min(1).max(400),
     author: z.string().trim().min(1).max(80),
@@ -110,7 +135,7 @@ const staffPatch = z.object({
 }).strict();
 
 const ticketCreate = z.object({
-  orderId: z.string().regex(/^[a-fA-F0-9]{24}$/).optional(),
+  orderId: objectId.optional(),
   email: z.string().trim().toLowerCase().email().max(254),
   subject: z.string().trim().min(1).max(200),
   reason: z.string().trim().max(500).optional(),
@@ -121,17 +146,38 @@ const ticketPatch = z.object({
   resolution: z.string().trim().max(1000).optional(),
 }).strict();
 
+const allowedImageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/avif"]);
+const maxImageBytes = 10 * 1024 * 1024;
+const mediaSignSchema = z.object({
+  folder: z.string().trim().min(1).max(60).regex(/^[a-zA-Z0-9/_-]+$/).default("purecap"),
+  files: z.array(z.object({
+    filename: z.string().trim().min(1).max(200),
+    contentType: z.string().trim().max(100),
+    sizeBytes: z.coerce.number().int().min(1).max(100_000_000),
+  }).strict()).max(20).optional(),
+}).strict();
+
+function signCloudinaryFolder(config, folder, timestamp) {
+  const toSign = `folder=${folder}&timestamp=${timestamp}${config.cloudinaryApiSecret}`;
+  return createHash("sha1").update(toSign).digest("hex");
+}
+
 export function adminCrudHandlers(config) {
   return {
     // Inventory
-    async listInventory(_req, res) {
+    async listInventory(req, res) {
       assertDbReady();
-      const lots = await Inventory.find({}).sort({ updatedAt: -1 }).limit(100).lean();
+      const kindQuery = req.query?.kind;
+      const filter = kindQuery === "sellable" || kindQuery === "spare"
+        ? { kind: kindQuery === "sellable" ? { $ne: "spare" } : "spare" }
+        : {};
+      const lots = await Inventory.find(filter).sort({ updatedAt: -1 }).limit(100).lean();
       const variants = await Variant.find({ _id: { $in: lots.map((l) => l.variantId) } }).lean();
       const byVar = new Map(variants.map((v) => [String(v._id), v]));
       return send(res, lots.map((l) => ({
         id: String(l._id),
         variantId: String(l.variantId),
+        kind: l.kind || "sellable",
         sku: byVar.get(String(l.variantId))?.sku ?? "UNKNOWN",
         color: byVar.get(String(l.variantId))?.color ?? "",
         capacityMl: byVar.get(String(l.variantId))?.capacityMl ?? 0,
@@ -141,7 +187,43 @@ export function adminCrudHandlers(config) {
         held: l.held,
         lowStockThreshold: l.lowStockThreshold,
         status: l.status,
+        holdReason: l.holdReason,
       })));
+    },
+    async createInventory(req, res) {
+      assertDbReady();
+      const input = inventoryCreate.parse(req.body);
+      const variant = await Variant.findById(input.variantId).lean();
+      if (!variant) throw new ApiError(404, "VARIANT_NOT_FOUND", "Variant not found.");
+      const lot = await Inventory.create({
+        variantId: input.variantId,
+        kind: input.kind,
+        lotCode: input.lotCode,
+        onHand: input.onHand,
+        reserved: 0,
+        held: 0,
+        status: "available",
+        lowStockThreshold: input.lowStockThreshold,
+        movements: [{
+          actorId: req.user._id,
+          kind: "receipt",
+          quantity: input.onHand,
+          reason: input.reason || `Initial ${input.kind} lot receipt`,
+        }],
+      });
+      await recordAudit(req, { action: "inventory.create", targetType: "Inventory", targetId: lot._id, metadata: { variantId: String(lot.variantId), kind: lot.kind, lotCode: lot.lotCode, onHand: lot.onHand } });
+      return send(res, {
+        id: String(lot._id),
+        variantId: String(lot.variantId),
+        kind: lot.kind,
+        sku: variant.sku,
+        lotCode: lot.lotCode,
+        onHand: lot.onHand,
+        reserved: lot.reserved,
+        held: lot.held,
+        lowStockThreshold: lot.lowStockThreshold,
+        status: lot.status,
+      }, { status: 201 });
     },
     async patchInventory(req, res) {
       assertDbReady();
@@ -159,10 +241,13 @@ export function adminCrudHandlers(config) {
         });
       }
       if (input.lowStockThreshold !== undefined) lot.lowStockThreshold = input.lowStockThreshold;
+      if (input.kind !== undefined) lot.kind = input.kind;
       await lot.save();
+      await recordAudit(req, { action: "inventory.adjust", targetType: "Inventory", targetId: lot._id, metadata: { onHand: lot.onHand, kind: lot.kind, reason: input.reason } });
       return send(res, {
         id: String(lot._id),
         variantId: String(lot.variantId),
+        kind: lot.kind || "sellable",
         lotCode: lot.lotCode,
         onHand: lot.onHand,
         reserved: lot.reserved,
@@ -185,7 +270,23 @@ export function adminCrudHandlers(config) {
         reason: reason || "Quality hold",
       });
       await lot.save();
-      return send(res, { id: String(lot._id), status: lot.status });
+      const [affectedOrders, affectedShipments] = await Promise.all([
+        Order.find({ "allocations.inventoryId": lot._id }).select("reference fulfillmentStatus paymentStatus").limit(50).lean(),
+        Shipment.find({ "lines.inventoryId": lot._id, status: { $in: ["shipped", "delivered"] } }).select("orderId carrier trackingId status").limit(50).lean(),
+      ]);
+      await recordAudit(req, {
+        action: "inventory.hold",
+        targetType: "Inventory",
+        targetId: lot._id,
+        metadata: { lotCode: lot.lotCode, reason: lot.holdReason, affectedOrders: affectedOrders.length, affectedShipments: affectedShipments.length },
+      });
+      return send(res, {
+        id: String(lot._id),
+        status: lot.status,
+        holdReason: lot.holdReason,
+        affectedOrders: affectedOrders.map((o) => ({ id: String(o._id), reference: o.reference, fulfillmentStatus: o.fulfillmentStatus })),
+        affectedShipments: affectedShipments.map((s) => ({ id: String(s._id), orderId: String(s.orderId), carrier: s.carrier, trackingId: s.trackingId, status: s.status })),
+      });
     },
     async releaseInventory(req, res) {
       assertDbReady();
@@ -201,6 +302,7 @@ export function adminCrudHandlers(config) {
         reason: reason || "Quality release",
       });
       await lot.save();
+      await recordAudit(req, { action: "inventory.release", targetType: "Inventory", targetId: lot._id, metadata: { lotCode: lot.lotCode, reason } });
       return send(res, { id: String(lot._id), status: lot.status });
     },
 
@@ -219,9 +321,14 @@ export function adminCrudHandlers(config) {
         type: input.type,
         value: input.value,
         minSubtotalPaise: input.minSubtotalPaise ?? input.minOrderPaise ?? 0,
+        usageLimit: input.usageLimit ?? null,
         active: input.active,
+        startsAt: input.startsAt ? new Date(input.startsAt) : new Date(),
         endsAt: endDate ? new Date(endDate) : null,
+        productIds: input.productIds || [],
+        variantIds: input.variantIds || [],
       });
+      await recordAudit(req, { action: "coupon.create", targetType: "Coupon", targetId: created._id, metadata: { code: created.code, type: created.type, value: created.value } });
       return send(res, couponView(created), { status: 201 });
     },
     async patchCoupon(req, res) {
@@ -235,12 +342,17 @@ export function adminCrudHandlers(config) {
       if (input.minSubtotalPaise !== undefined || input.minOrderPaise !== undefined) {
         coupon.minSubtotalPaise = input.minSubtotalPaise ?? input.minOrderPaise;
       }
+      if (input.usageLimit !== undefined) coupon.usageLimit = input.usageLimit;
       if (input.active !== undefined) coupon.active = input.active;
+      if (input.startsAt !== undefined) coupon.startsAt = input.startsAt ? new Date(input.startsAt) : new Date();
       if (input.endsAt !== undefined || input.expiresAt !== undefined) {
         const endDate = input.endsAt ?? input.expiresAt;
         coupon.endsAt = endDate ? new Date(endDate) : null;
       }
+      if (input.productIds !== undefined) coupon.productIds = input.productIds;
+      if (input.variantIds !== undefined) coupon.variantIds = input.variantIds;
       await coupon.save();
+      await recordAudit(req, { action: "coupon.update", targetType: "Coupon", targetId: coupon._id, metadata: { code: coupon.code, fields: Object.keys(input) } });
       return send(res, couponView(coupon));
     },
 
@@ -260,6 +372,7 @@ export function adminCrudHandlers(config) {
       ).lean();
       if (!updated) throw new ApiError(404, "REVIEW_NOT_FOUND", "Review not found.");
       await syncProductRating(updated.productId);
+      await recordAudit(req, { action: "review.moderate", targetType: "Review", targetId: updated._id, metadata: { status } });
       return send(res, { id: String(updated._id), status: updated.status });
     },
     async deleteReview(req, res) {
@@ -267,6 +380,7 @@ export function adminCrudHandlers(config) {
       const deleted = await Review.findByIdAndDelete(req.params.id).lean();
       if (!deleted) throw new ApiError(404, "REVIEW_NOT_FOUND", "Review not found.");
       await syncProductRating(deleted.productId);
+      await recordAudit(req, { action: "review.delete", targetType: "Review", targetId: req.params.id, metadata: { productId: String(deleted.productId) } });
       return send(res, { deleted: true, id: req.params.id });
     },
 
@@ -294,6 +408,7 @@ export function adminCrudHandlers(config) {
       if (blocked) {
         await RefreshSession.updateMany({ userId: user._id, revokedAt: null }, { $set: { revokedAt: now } });
       }
+      await recordAudit(req, { action: "customer.status", targetType: "User", targetId: user._id, metadata: { blocked } });
       return send(res, { id: String(user._id), blocked: Boolean(user.blockedAt) });
     },
 
@@ -301,7 +416,7 @@ export function adminCrudHandlers(config) {
     async getHomeContent(_req, res) {
       assertDbReady();
       const doc = await HomepageContent.findOne({ key: "home" }).lean();
-      return send(res, { draft: doc?.draft ?? {}, published: doc?.published ?? {} });
+      return send(res, { draft: doc?.draft ?? {}, published: doc?.published ?? {}, version: doc?.version ?? 0, publishedAt: doc?.publishedAt ?? null });
     },
     async putHomeContent(req, res) {
       assertDbReady();
@@ -311,6 +426,7 @@ export function adminCrudHandlers(config) {
         { $set: { draft, updatedBy: req.user._id } },
         { upsert: true, new: true }
       ).lean();
+      await recordAudit(req, { action: "content.home.draft", targetType: "HomepageContent", targetId: doc._id, metadata: { hasHero: Boolean(draft.hero), testimonialsCount: draft.testimonials?.length ?? 0 } });
       return send(res, { draft: doc.draft, published: doc.published });
     },
     async publishHomeContent(req, res) {
@@ -322,10 +438,11 @@ export function adminCrudHandlers(config) {
       doc.publishedBy = req.user._id;
       doc.version = (doc.version || 0) + 1;
       await doc.save();
-      return send(res, { published: doc.published });
+      await recordAudit(req, { action: "content.home.publish", targetType: "HomepageContent", targetId: doc._id, metadata: { version: doc.version } });
+      return send(res, { published: doc.published, version: doc.version, publishedAt: doc.publishedAt });
     },
 
-    // Staff management (super_admin)
+    // Staff management & audit (super_admin)
     async listStaff(_req, res) {
       assertDbReady();
       const staff = await User.find({ accountType: "staff" }).sort({ createdAt: -1 }).select("name email role permissions blockedAt").lean();
@@ -343,7 +460,8 @@ export function adminCrudHandlers(config) {
         passwordHash: await bcrypt.hash(input.password, 12),
         verifiedAt: new Date(),
       });
-      return send(res, { id: String(created._id), name: created.name, email: created.email, role: created.role }, { status: 201 });
+      await recordAudit(req, { action: "staff.create", targetType: "User", targetId: created._id, metadata: { role: created.role, permissions: created.permissions } });
+      return send(res, { id: String(created._id), name: created.name, email: created.email, role: created.role, permissions: created.permissions || [] }, { status: 201 });
     },
     async patchStaff(req, res) {
       assertDbReady();
@@ -358,10 +476,30 @@ export function adminCrudHandlers(config) {
       if (input.blocked) {
         await RefreshSession.updateMany({ userId: updated._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
       }
-      return send(res, { id: String(updated._id), role: updated.role, blocked: Boolean(updated.blockedAt) });
+      await recordAudit(req, { action: "staff.update", targetType: "User", targetId: updated._id, metadata: { fields: Object.keys(input), role: updated.role, blocked: Boolean(updated.blockedAt) } });
+      return send(res, { id: String(updated._id), role: updated.role, permissions: updated.permissions || [], blocked: Boolean(updated.blockedAt) });
+    },
+    async listAudit(_req, res) {
+      assertDbReady();
+      const events = await AuditEvent.find({}).sort({ createdAt: -1 }).limit(100).lean();
+      const actorIds = [...new Set(events.map((e) => String(e.actorId)))];
+      const actors = await User.find({ _id: { $in: actorIds } }).select("name email").lean();
+      const actorMap = new Map(actors.map((a) => [String(a._id), a]));
+      return send(res, events.map((e) => {
+        const actor = actorMap.get(String(e.actorId));
+        return {
+          id: String(e._id),
+          action: e.action,
+          targetType: e.targetType,
+          targetId: e.targetId,
+          metadata: e.metadata,
+          actor: actor ? { id: String(actor._id), name: actor.name, email: actor.email } : { id: String(e.actorId) },
+          createdAt: e.createdAt,
+        };
+      }));
     },
 
-    // Support & Invoices & Media Sign
+    // Support & Invoices & Media Sign & Notifications
     async listSupport(_req, res) {
       assertDbReady();
       const tickets = await SupportTicket.find({}).sort({ createdAt: -1 }).limit(100).lean();
@@ -380,6 +518,7 @@ export function adminCrudHandlers(config) {
       assertDbReady();
       const input = ticketCreate.parse(req.body);
       const created = await SupportTicket.create(input);
+      await recordAudit(req, { action: "support.create", targetType: "SupportTicket", targetId: created._id, metadata: { email: created.email, subject: created.subject } });
       return send(res, { id: String(created._id), status: created.status }, { status: 201 });
     },
     async patchSupport(req, res) {
@@ -387,6 +526,7 @@ export function adminCrudHandlers(config) {
       const input = ticketPatch.parse(req.body);
       const updated = await SupportTicket.findByIdAndUpdate(req.params.id, { $set: input }, { new: true }).lean();
       if (!updated) throw new ApiError(404, "TICKET_NOT_FOUND", "Support ticket not found.");
+      await recordAudit(req, { action: "support.update", targetType: "SupportTicket", targetId: updated._id, metadata: input });
       return send(res, { id: String(updated._id), status: updated.status, resolution: updated.resolution });
     },
     async orderInvoice(req, res) {
@@ -410,11 +550,37 @@ export function adminCrudHandlers(config) {
       if (!config.cloudinaryCloudName || !config.cloudinaryApiKey || !config.cloudinaryApiSecret) {
         throw new ApiError(503, "MEDIA_UNAVAILABLE", "Cloudinary credentials are not configured.");
       }
-      const { folder = "purecap" } = z.object({ folder: z.string().trim().min(1).max(60).optional() }).strict().parse(req.body || {});
+      const { folder, files } = mediaSignSchema.parse(req.body || {});
       const timestamp = Math.floor(Date.now() / 1000);
-      const toSign = `folder=${folder}&timestamp=${timestamp}${config.cloudinaryApiSecret}`;
-      const signature = createHash("sha1").update(toSign).digest("hex");
-      return send(res, { cloudName: config.cloudinaryCloudName, apiKey: config.cloudinaryApiKey, timestamp, folder, signature });
+      const signature = signCloudinaryFolder(config, folder, timestamp);
+      if (!files) {
+        return send(res, { cloudName: config.cloudinaryCloudName, apiKey: config.cloudinaryApiKey, timestamp, folder, signature });
+      }
+      const results = files.map((file) => {
+        if (!allowedImageTypes.has(file.contentType)) {
+          return { filename: file.filename, ok: false, error: "Unsupported image type. Use JPEG, PNG, WebP or AVIF." };
+        }
+        if (file.sizeBytes > maxImageBytes) {
+          return { filename: file.filename, ok: false, error: "File exceeds the 10 MB limit." };
+        }
+        return {
+          filename: file.filename,
+          ok: true,
+          cloudName: config.cloudinaryCloudName,
+          apiKey: config.cloudinaryApiKey,
+          timestamp,
+          folder,
+          signature,
+        };
+      });
+      return send(res, { cloudName: config.cloudinaryCloudName, apiKey: config.cloudinaryApiKey, timestamp, folder, signature, files: results });
+    },
+    async triggerAbandonedCarts(req, res) {
+      assertDbReady();
+      const { olderThanHours } = z.object({ olderThanHours: z.coerce.number().min(1).max(720).default(24) }).strict().parse(req.body || {});
+      const summary = await dispatchAbandonedCartReminders(config, { olderThanHours });
+      await recordAudit(req, { action: "notifications.abandoned_carts", targetType: "NotificationJob", targetId: "batch", metadata: summary });
+      return send(res, summary);
     },
   };
 }

@@ -12,6 +12,7 @@ const movementSchema = new Schema({
 
 const inventorySchema = new Schema({
   variantId: objectId('Variant', true),
+  kind: { type: String, enum: ['sellable', 'spare'], default: 'sellable', required: true },
   lotCode: { type: String, required: true, trim: true, maxlength: 100, default: 'default' },
   onHand: integer(0, { default: 0, required: true }),
   reserved: integer(0, { default: 0, required: true }),

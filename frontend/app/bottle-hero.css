@@ -213,9 +213,9 @@
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: calc(52 * var(--n));
+  gap: calc(36 * var(--n));
   font-weight: 500;
-  font-size: calc(21 * var(--n));
+  font-size: calc(19 * var(--n));
 }
 
 .hero-tabs button {
@@ -239,14 +239,39 @@
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: calc(22 * var(--n));
+  gap: calc(16 * var(--n));
   font-weight: 500;
-  font-size: calc(21 * var(--n));
+  font-size: calc(18 * var(--n));
 }
 
 .hero-account-sep {
   opacity: 0.9;
   text-shadow: 0 1px 6px rgba(90, 70, 40, 0.18);
+}
+
+.hero-ui .hero-install-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(7 * var(--n));
+  padding: calc(7 * var(--n)) calc(14 * var(--n));
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-size: calc(14 * var(--n));
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.2s ease, transform 0.15s ease;
+}
+
+.hero-ui .hero-install-btn:hover {
+  background: rgba(255, 255, 255, 0.28);
+  transform: translateY(-1px);
+}
+
+.hero-install-mobile {
+  display: none;
 }
 
 .hero-shop-now {
@@ -338,6 +363,36 @@
 
   .hero-tabs button {
     padding: 6px 0;
+  }
+
+  .hero-ui .hero-install-btn {
+    display: none;
+  }
+
+  .hero-install-mobile {
+    position: absolute;
+    left: 50%;
+    top: 94px;
+    transform: translateX(-50%);
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
+  }
+
+  .hero-ui .hero-install-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: rgba(21, 43, 34, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.42);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    box-shadow: 0 8px 20px rgba(20, 35, 30, 0.22);
   }
 
   .hero-shop-now {

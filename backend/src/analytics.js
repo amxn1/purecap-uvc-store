@@ -6,6 +6,15 @@ import { Inventory, Order } from "./models/index.js";
 const dayMs = 86_400_000;
 const dates = z.object({ from: z.string().date().optional(), to: z.string().date().optional() }).strict();
 
+/**
+ * Neutralize spreadsheet formula prefixes (=, +, -, @, tab, CR) and quote RFC-4180 CSV cells.
+ */
+export function escapeCsvCell(value) {
+  const raw = String(value ?? "");
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
+}
+
 function range(query) {
   const input = dates.parse(query);
   const today = new Date().toISOString().slice(0, 10);
@@ -25,32 +34,99 @@ export function analyticsHandlers(config) {
     }
     const { start, end } = range(query);
     const orders = { createdAt: { $gte: start, $lt: end }, ...(config.production ? { isDevelopmentFixture: false } : {}) };
-    const collected = { isDevelopmentFixture: false, paidAt: { $gte: start, $lt: end },
-      paymentStatus: { $in: ["paid", "partially_refunded", "refunded"] } };
-    const [status, revenue, inventory] = await Promise.all([
+    const collected = {
+      isDevelopmentFixture: false,
+      paidAt: { $gte: start, $lt: end },
+      paymentStatus: { $in: ["paid", "partially_refunded", "refunded"] },
+    };
+    const [status, paymentBreakdown, revenue, inventory] = await Promise.all([
       Order.aggregate([{ $match: orders }, { $group: { _id: "$fulfillmentStatus", count: { $sum: 1 } } }]),
-      Order.aggregate([{ $match: collected }, { $facet: {
-        dates: [{ $group: { _id: { $dateToString: { date: "$paidAt", format: "%Y-%m-%d", timezone: "UTC" } },
-          revenuePaise: { $sum: "$totalPaise" } } }, { $sort: { _id: 1 } }],
-        top: [{ $unwind: "$items" }, { $group: { _id: "$items.variantId", title: { $first: "$items.title" },
-          quantity: { $sum: "$items.quantity" } } }, { $sort: { quantity: -1, _id: 1 } }, { $limit: 10 }]
-      } }]),
+      Order.aggregate([
+        { $match: orders },
+        { $group: { _id: "$paymentStatus", count: { $sum: 1 }, totalPaise: { $sum: "$totalPaise" } } },
+      ]),
+      Order.aggregate([
+        { $match: collected },
+        {
+          $facet: {
+            dates: [
+              {
+                $group: {
+                  _id: { $dateToString: { date: "$paidAt", format: "%Y-%m-%d", timezone: "UTC" } },
+                  revenuePaise: { $sum: "$totalPaise" },
+                  refundedPaise: {
+                    $sum: { $cond: [{ $eq: ["$paymentStatus", "refunded"] }, "$totalPaise", 0] },
+                  },
+                  orders: { $sum: 1 },
+                },
+              },
+              { $sort: { _id: 1 } },
+            ],
+            top: [
+              { $unwind: "$items" },
+              {
+                $group: {
+                  _id: "$items.variantId",
+                  title: { $first: "$items.title" },
+                  quantity: { $sum: "$items.quantity" },
+                  revenuePaise: { $sum: "$items.totalPaise" },
+                },
+              },
+              { $sort: { quantity: -1, _id: 1 } },
+              { $limit: 10 },
+            ],
+          },
+        },
+      ]),
       Inventory.aggregate([
-        { $group: { _id: "$variantId", threshold: { $max: "$lowStockThreshold" }, available: { $sum: {
-          $cond: [{ $eq: ["$status", "available"] }, { $subtract: [{ $subtract: ["$onHand", "$reserved"] }, "$held"] }, 0]
-        } } } },
+        { $match: { kind: { $ne: "spare" } } },
+        {
+          $group: {
+            _id: "$variantId",
+            threshold: { $max: "$lowStockThreshold" },
+            available: {
+              $sum: {
+                $cond: [
+                  { $eq: ["$status", "available"] },
+                  { $subtract: [{ $subtract: ["$onHand", "$reserved"] }, "$held"] },
+                  0,
+                ],
+              },
+            },
+          },
+        },
         { $match: { $expr: { $lte: ["$available", "$threshold"] } } },
-        { $count: "count" }
-      ])
+        { $count: "count" },
+      ]),
     ]);
-    const dailyRevenue = revenue[0].dates.map(({ _id, revenuePaise }) => ({ date: _id, revenuePaise }));
+    const dailyRevenue = revenue[0].dates.map(({ _id, revenuePaise, refundedPaise, orders: paidOrders }) => ({
+      date: _id,
+      revenuePaise,
+      refundedPaise,
+      netRevenuePaise: revenuePaise - refundedPaise,
+      orders: paidOrders,
+    }));
+    const totalOrders = status.reduce((total, row) => total + row.count, 0);
+    const revenuePaise = dailyRevenue.reduce((total, day) => total + day.revenuePaise, 0);
+    const refundedPaise = dailyRevenue.reduce((total, day) => total + day.refundedPaise, 0);
+    const paidOrderCount = dailyRevenue.reduce((total, day) => total + day.orders, 0);
+    const paymentStatusCounts = Object.fromEntries(paymentBreakdown.map(({ _id, count }) => [_id, count]));
     return {
-      orders: status.reduce((total, row) => total + row.count, 0),
+      orders: totalOrders,
+      paidOrders: paidOrderCount,
       statusCounts: Object.fromEntries(status.map(({ _id, count }) => [_id, count])),
-      revenuePaise: dailyRevenue.reduce((total, day) => total + day.revenuePaise, 0),
+      paymentStatusCounts,
+      revenuePaise,
+      refundedPaise,
+      netRevenuePaise: revenuePaise - refundedPaise,
       dailyRevenue,
-      topProducts: revenue[0].top.map(({ _id, title, quantity }) => ({ variantId: String(_id), title, quantity })),
-      lowStock: inventory[0]?.count ?? 0
+      topProducts: revenue[0].top.map(({ _id, title, quantity, revenuePaise: productRevenuePaise }) => ({
+        variantId: String(_id),
+        title,
+        quantity,
+        revenuePaise: productRevenuePaise,
+      })),
+      lowStock: inventory[0]?.count ?? 0,
     };
   }
 
@@ -58,7 +134,11 @@ export function analyticsHandlers(config) {
     async view(req, res) { return send(res, await summary(req.query)); },
     async export(req, res) {
       const report = await summary(req.query);
-      const csv = ["date_utc,gross_collected_paise", ...report.dailyRevenue.map(({ date, revenuePaise }) => `${date},${revenuePaise}`)].join("\r\n");
+      const header = ["date_utc", "paid_orders", "gross_collected_paise", "refunded_paise", "net_revenue_paise"].join(",");
+      const rows = report.dailyRevenue.map(({ date, orders, revenuePaise, refundedPaise, netRevenuePaise }) =>
+        [date, orders, revenuePaise, refundedPaise, netRevenuePaise].map(escapeCsvCell).join(",")
+      );
+      const csv = [header, ...rows].join("\r\n");
       return res.attachment("purecap-revenue.csv").type("text/csv").send(csv);
     }
   };

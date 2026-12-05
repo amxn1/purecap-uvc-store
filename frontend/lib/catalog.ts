@@ -9,6 +9,7 @@ export type Variant = {
   pricePaise: number;
   currency: string;
   availableQuantity: number;
+  status?: "draft" | "active" | "archived";
   gallery?: { url: string; alt: string }[];
 };
 
@@ -18,6 +19,7 @@ export type Product = {
   title: string;
   description: string;
   shortDescription: string;
+  status?: "draft" | "published" | "archived";
   featured: boolean;
   backdropColor?: string;
   gallery: { url: string; alt: string }[];
@@ -32,6 +34,7 @@ export type Product = {
 
 export type HomeContent = {
   hero?: { title?: string; description?: string; productSlug?: string };
+  features?: { title: string; description: string }[];
   testimonials?: { quote: string; author: string }[];
   isDemo?: boolean;
 };

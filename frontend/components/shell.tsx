@@ -6,6 +6,7 @@ import { ArrowUpRight, CircleHelp, Menu, ShoppingBag, UserRound, X } from "lucid
 import { useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { StoreProvider, useStore } from "./store-state";
+import { InstallAppButton, PwaProvider } from "./pwa-install";
 import { Subscribe } from "./subscribe";
 
 export function Wordmark() {
@@ -17,7 +18,14 @@ const navigation = [{ href: "/shop", label: "Shop" }, { href: "/how-it-works", l
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const isFullViewport = pathname === "/" || pathname.startsWith("/admin");
-  return <StoreProvider><a className="skip-link" href="#main">Skip to content</a>{isFullViewport ? children : <><div className="site-ambient-orbs" aria-hidden="true"><span className="ambient-orb ambient-orb-1" /><span className="ambient-orb ambient-orb-2" /><span className="ambient-orb ambient-orb-3" /></div><Header /><main id="main">{children}</main><Footer /></>}</StoreProvider>;
+  return (
+    <StoreProvider>
+      <PwaProvider>
+        <a className="skip-link" href="#main">Skip to content</a>
+        {isFullViewport ? children : <><div className="site-ambient-orbs" aria-hidden="true"><span className="ambient-orb ambient-orb-1" /><span className="ambient-orb ambient-orb-2" /><span className="ambient-orb ambient-orb-3" /></div><Header /><main id="main">{children}</main><Footer /></>}
+      </PwaProvider>
+    </StoreProvider>
+  );
 }
 
 function Header() {
@@ -40,6 +48,7 @@ function Header() {
         {navigation.map(({ href, label }) => <Link href={href} key={href} aria-current={pathname === href || (href === "/shop" && pathname.startsWith("/products/")) ? "page" : undefined} onClick={() => setMenu(false)}>{label}</Link>)}
       </nav>
       <div className="nav-icons">
+        <InstallAppButton className="button secondary small header-install-btn" label="Install App" />
         <Link className="icon-btn desktop-only" href="/help" aria-label="Help"><CircleHelp size={20} /></Link>
         <Link className="icon-btn" href={customer ? "/account" : "/login"} aria-label="Account"><UserRound size={20} /></Link>
         <Link className="icon-btn cart-icon" href="/cart" aria-label={`Cart, ${count} items`}><ShoppingBag size={20} />{count > 0 && <span>{count}</span>}</Link>
@@ -53,7 +62,7 @@ function Footer() {
     <div className="footer-grid">
       <div><Wordmark /><p>Insulated UV-C bottles for everyday drinking water.</p></div>
       <div><h2>Explore</h2><Link href="/shop">Shop</Link><Link href="/how-it-works">How it works</Link><Link href="/care">Care</Link></div>
-      <div><h2>Support</h2><Link href="/track">Track order</Link><Link href="/shipping-returns">Shipping & returns</Link><Link href="/help">Contact & questions</Link></div>
+      <div><h2>Support</h2><Link href="/track">Track order</Link><Link href="/shipping-returns">Shipping & returns</Link><Link href="/help">Contact & questions</Link><InstallAppButton className="text-link bare footer-install-btn" label="Install App" /></div>
       <div className="footer-signup"><h2>Product updates</h2><p>Get launch and availability news by email.</p><Subscribe /></div>
     </div>
     <div className="footer-bottom"><span>© {new Date().getFullYear()} PureCap</span><Link href="/privacy">Privacy</Link><Link href="/admin/login">Staff sign-in <ArrowUpRight size={13} /></Link></div>

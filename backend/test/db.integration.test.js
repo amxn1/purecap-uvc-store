@@ -1,0 +1,401 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import test from "node:test";
+import bcrypt from "bcryptjs";
+import { MongoMemoryReplSet } from "mongodb-memory-server";
+import mongoose from "mongoose";
+import { createApp } from "../src/app.js";
+import { getConfig } from "../src/config.js";
+import { NewsletterSubscriber, NotificationJob, Order, User } from "../src/models/index.js";
+import { dispatchAbandonedCartReminders } from "../src/notifications.js";
+
+const TEST_ENV_BASE = {
+  JWT_ACCESS_SECRET: "11111111111111111111111111111111",
+  JWT_REFRESH_SECRET: "22222222222222222222222222222222",
+  AUTH_CHALLENGE_SECRET: "33333333333333333333333333333333",
+  AUTH_DELIVERY: "console",
+  SERVICEABLE_PIN_PREFIXES: "560",
+  SHIPPING_FEE_PAISE: "6000",
+};
+
+function jsonReq(method, body, headers = {}) {
+  return {
+    method,
+    headers: { "Content-Type": "application/json", ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  };
+}
+
+function extractCookie(response, name) {
+  const cookies = typeof response.headers.getSetCookie === "function"
+    ? response.headers.getSetCookie()
+    : [response.headers.get("set-cookie")].filter(Boolean);
+  for (const header of cookies) {
+    const match = new RegExp(`(?:^|,\\s*)${name}=([^;]+)`).exec(header);
+    if (match) return `${name}=${match[1]}`;
+  }
+  return "";
+}
+
+test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (t) => {
+  const replset = await MongoMemoryReplSet.create({
+    replSet: { count: 1, storageEngine: "wiredTiger" },
+  });
+  const mongoUri = replset.getUri();
+  const config = getConfig({ ...TEST_ENV_BASE, MONGODB_URI: mongoUri });
+  await mongoose.connect(mongoUri);
+
+  const app = createApp(config);
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const baseUrl = `http://127.0.0.1:${server.address().port}/api`;
+
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await mongoose.disconnect();
+    await replset.stop();
+  });
+
+  const apiFetch = (path, options) => fetch(`${baseUrl}${path}`, options);
+
+  // Capture development OTP codes logged via console.info
+  const capturedOtps = [];
+  const origInfo = console.info;
+  console.info = (...args) => {
+    if (args[0] === "Development authentication code" && args[1]?.code) {
+      capturedOtps.push(args[1].code);
+    }
+    origInfo(...args);
+  };
+  t.after(() => { console.info = origInfo; });
+
+  await t.test("customer signup, OTP verification, refresh rotation, profile and blocking", async () => {
+    const signup = await apiFetch("/auth/signup", jsonReq("POST", {
+      name: "Test Buyer",
+      email: "buyer@purecap.test",
+      password: "Password123!",
+    }));
+    assert.equal(signup.status, 202);
+    const { data: challenge } = await signup.json();
+    const otp = capturedOtps.at(-1);
+    assert.match(otp, /^\d{6}$/);
+
+    const badOtp = await apiFetch("/auth/verify-otp", jsonReq("POST", {
+      challengeId: challenge.challengeId,
+      otp: otp === "000000" ? "111111" : "000000",
+    }));
+    assert.equal(badOtp.status, 401);
+
+    const verified = await apiFetch("/auth/verify-otp", jsonReq("POST", {
+      challengeId: challenge.challengeId,
+      otp,
+    }));
+    assert.equal(verified.status, 200);
+    const session = (await verified.json()).data;
+    assert.ok(session.accessToken);
+    const cookie1 = extractCookie(verified, "customer_refresh");
+    assert.ok(cookie1.startsWith("customer_refresh="));
+
+    // Profile read & update
+    const me = await apiFetch("/account", { headers: { Authorization: `Bearer ${session.accessToken}` } });
+    assert.equal(me.status, 200);
+    const updated = await apiFetch("/account", jsonReq("PATCH", { name: "Updated Buyer" }, {
+      Authorization: `Bearer ${session.accessToken}`,
+    }));
+    assert.equal((await updated.json()).data.name, "Updated Buyer");
+
+    // Refresh token rotation and replay detection
+    const rotated = await apiFetch("/auth/refresh", jsonReq("POST", {}, { Cookie: cookie1 }));
+    assert.equal(rotated.status, 200);
+    const cookie2 = extractCookie(rotated, "customer_refresh");
+    assert.notEqual(cookie2, cookie1);
+
+    const replay = await apiFetch("/auth/refresh", jsonReq("POST", {}, { Cookie: cookie1 }));
+    assert.equal(replay.status, 401);
+
+    // Customer cannot access staff routes
+    const adminDenied = await apiFetch("/admin/dashboard", {
+      headers: { Authorization: `Bearer ${session.accessToken}` },
+    });
+    assert.equal(adminDenied.status, 401);
+  });
+
+  // Seed super admin directly to drive staff & catalog flows
+  const adminPasswordHash = await bcrypt.hash("AdminPass123!", 10);
+  await User.create({
+    name: "Root Admin",
+    email: "admin@purecap.test",
+    accountType: "staff",
+    role: "super_admin",
+    passwordHash: adminPasswordHash,
+    verifiedAt: new Date(),
+  });
+
+  const adminLogin = await apiFetch("/admin/auth/login", jsonReq("POST", {
+    email: "admin@purecap.test",
+    password: "AdminPass123!",
+  }));
+  assert.equal(adminLogin.status, 200);
+  const adminToken = (await adminLogin.json()).data.accessToken;
+  const adminHeaders = { Authorization: `Bearer ${adminToken}` };
+
+  let productId;
+  let primaryVariantId;
+  let secondaryVariantId;
+  let sellableLotId;
+
+  await t.test("staff RBAC, multi-variant catalog, spare inventory isolation, and quote coupons", async () => {
+    const createStaff = await apiFetch("/admin/staff", jsonReq("POST", {
+      name: "Ops Viewer",
+      email: "ops@purecap.test",
+      password: "OpsPassword123!",
+      role: "staff",
+      permissions: ["orders:read", "catalog:read"],
+    }, adminHeaders));
+    assert.equal(createStaff.status, 201);
+
+    const opsLogin = await apiFetch("/admin/auth/login", jsonReq("POST", {
+      email: "ops@purecap.test",
+      password: "OpsPassword123!",
+    }));
+    const opsToken = (await opsLogin.json()).data.accessToken;
+
+    assert.equal((await apiFetch("/admin/products", { headers: { Authorization: `Bearer ${opsToken}` } })).status, 200);
+    assert.equal((await apiFetch("/admin/products", jsonReq("POST", { title: "Blocked", pricePaise: 1000 }, {
+      Authorization: `Bearer ${opsToken}`,
+    }))).status, 403);
+    assert.equal((await apiFetch("/admin/staff", { headers: { Authorization: `Bearer ${opsToken}` } })).status, 403);
+
+    // Super admin creates product + adds second variant + updates variant
+    const createdProd = await apiFetch("/admin/products", jsonReq("POST", {
+      title: "PureCap Terra",
+      slug: "purecap-terra",
+      pricePaise: 299900,
+      capacityMl: 500,
+      color: "Forest",
+      colorCode: "#2d4c37",
+      availableQuantity: 4,
+    }, adminHeaders));
+    assert.equal(createdProd.status, 201);
+    const prodData = (await createdProd.json()).data;
+    productId = prodData.id;
+    primaryVariantId = prodData.variants[0].id;
+
+    const addedVar = await apiFetch(`/admin/products/${productId}/variants`, jsonReq("POST", {
+      capacityMl: 750,
+      color: "Slate",
+      colorCode: "#39566e",
+      pricePaise: 349900,
+      availableQuantity: 6,
+    }, adminHeaders));
+    assert.equal(addedVar.status, 201);
+    secondaryVariantId = (await addedVar.json()).data.id;
+
+    const patchedVar = await apiFetch(`/admin/variants/${secondaryVariantId}`, jsonReq("PATCH", {
+      pricePaise: 359900,
+    }, adminHeaders));
+    assert.equal(patchedVar.status, 200);
+    assert.equal((await patchedVar.json()).data.pricePaise, 359900);
+
+    // Receive a SPARE inventory lot and confirm it does NOT count toward sellable storefront availability
+    const spareRes = await apiFetch("/admin/inventory", jsonReq("POST", {
+      variantId: primaryVariantId,
+      kind: "spare",
+      lotCode: "SPARE-CAP-01",
+      onHand: 50,
+      lowStockThreshold: 5,
+    }, adminHeaders));
+    assert.equal(spareRes.status, 201);
+
+    const invList = await (await apiFetch("/admin/inventory?kind=sellable", { headers: adminHeaders })).json();
+    const sellableLot = invList.data.find((l) => l.variantId === primaryVariantId);
+    assert.ok(sellableLot);
+    sellableLotId = sellableLot.id;
+
+    const publicProd = await (await apiFetch("/products/purecap-terra")).json();
+    assert.equal(publicProd.data.variants.length, 2);
+    assert.equal(publicProd.data.variants[0].availableQuantity, 4);
+
+    // Coupon + quote check
+    const couponRes = await apiFetch("/admin/coupons", jsonReq("POST", {
+      code: "PURE10",
+      type: "percent",
+      value: 10,
+      minSubtotalPaise: 100000,
+      usageLimit: 5,
+    }, adminHeaders));
+    assert.equal(couponRes.status, 201);
+
+    const quoteRes = await apiFetch("/checkout/quote", jsonReq("POST", {
+      items: [{ variantId: primaryVariantId, quantity: 2 }],
+      pinCode: "560001",
+      couponCode: "PURE10",
+    }));
+    assert.equal(quoteRes.status, 200);
+    const quote = (await quoteRes.json()).data;
+    assert.equal(quote.subtotalPaise, 599800);
+    assert.equal(quote.discountPaise, 59980);
+    assert.equal(quote.shippingPaise, 6000);
+    assert.equal(quote.totalPaise, 545820);
+  });
+
+  await t.test("cart merge, addresses, wishlist, batch holds, transactional fulfillment, reviews, soft-archive, and audit", async () => {
+    // Re-login buyer
+    const login = await apiFetch("/auth/login", jsonReq("POST", {
+      email: "buyer@purecap.test",
+      password: "Password123!",
+    }));
+    const { data: ch } = await login.json();
+    const verify = await apiFetch("/auth/verify-otp", jsonReq("POST", {
+      challengeId: ch.challengeId,
+      otp: capturedOtps.at(-1),
+    }));
+    const buyerSession = (await verify.json()).data;
+    const buyerHeaders = { Authorization: `Bearer ${buyerSession.accessToken}` };
+
+    // Cart PUT + merge caps excess stock
+    await apiFetch("/cart", jsonReq("PUT", { items: [{ variantId: primaryVariantId, quantity: 3 }] }, buyerHeaders));
+    const merged = await apiFetch("/cart/merge", jsonReq("POST", { items: [{ variantId: primaryVariantId, quantity: 5 }] }, buyerHeaders));
+    assert.equal(merged.status, 200);
+    const mergeData = (await merged.json()).data;
+    assert.equal(mergeData.items[0].quantity, 4);
+    assert.equal(mergeData.adjustments.length, 1);
+
+    // Addresses & Wishlist CRUD
+    const addr = await apiFetch("/account/addresses", jsonReq("POST", {
+      name: "Buyer Home",
+      phone: "9876543210",
+      line1: "12 MG Road",
+      city: "Bengaluru",
+      state: "Karnataka",
+      pincode: "560001",
+    }, buyerHeaders));
+    assert.equal(addr.status, 201);
+    const addrId = (await addr.json()).data.id;
+    assert.equal((await apiFetch(`/account/addresses/${addrId}`, jsonReq("PATCH", { city: "Bangalore" }, buyerHeaders))).status, 200);
+    assert.equal((await apiFetch(`/account/addresses/${addrId}`, { method: "DELETE", headers: buyerHeaders })).status, 204);
+
+    assert.equal((await apiFetch("/account/wishlist", jsonReq("POST", { variantId: primaryVariantId }, buyerHeaders))).status, 200);
+    const wishList = await (await apiFetch("/account/wishlist", { headers: buyerHeaders })).json();
+    assert.equal(wishList.data.length, 1);
+    assert.equal((await apiFetch(`/account/wishlist/${primaryVariantId}`, { method: "DELETE", headers: buyerHeaders })).status, 204);
+
+    // Create an allocated Order for the buyer
+    const order = await Order.create({
+      reference: "ORD-TEST-001",
+      userId: buyerSession.user.id,
+      shippingAddress: {
+        name: "Updated Buyer",
+        phone: "9876543210",
+        line1: "12 MG Road",
+        city: "Bengaluru",
+        state: "Karnataka",
+        pincode: "560001",
+        country: "IN",
+      },
+      items: [{
+        productId,
+        variantId: primaryVariantId,
+        sku: "PURECAP-TERRA-500",
+        title: "PureCap Terra",
+        capacityMl: 500,
+        color: "Forest",
+        quantity: 1,
+        unitPricePaise: 299900,
+        totalPaise: 299900,
+      }],
+      allocations: [{
+        lineId: new mongoose.Types.ObjectId(),
+        inventoryId: sellableLotId,
+        quantity: 1,
+      }],
+      subtotalPaise: 299900,
+      totalPaise: 299900,
+      paymentStatus: "paid",
+      paidAt: new Date(),
+      fulfillmentStatus: "pending",
+      isDevelopmentFixture: false,
+    });
+
+    // Review rejected before delivery
+    const earlyReview = await apiFetch("/products/purecap-terra/reviews", jsonReq("POST", {
+      rating: 5,
+      text: "Great bottle!",
+    }, buyerHeaders));
+    assert.equal(earlyReview.status, 403);
+
+    // Move to processing
+    assert.equal((await apiFetch(`/admin/orders/${order._id}/status`, jsonReq("PATCH", { status: "processing" }, adminHeaders))).status, 200);
+
+    // Quality hold blocks shipment and reports affected order
+    const holdRes = await apiFetch(`/admin/inventory/${sellableLotId}/hold`, jsonReq("POST", { reason: "Seal check" }, adminHeaders));
+    assert.equal(holdRes.status, 200);
+    const holdData = (await holdRes.json()).data;
+    assert.equal(holdData.affectedOrders.length, 1);
+    assert.equal(holdData.affectedOrders[0].reference, "ORD-TEST-001");
+
+    const blockedShip = await apiFetch(`/admin/orders/${order._id}/shipments`, jsonReq("POST", {
+      carrier: "Delhivery",
+      trackingId: "DLV-123",
+    }, adminHeaders));
+    assert.equal(blockedShip.status, 409);
+
+    // Release hold -> ship -> deliver (transactional)
+    assert.equal((await apiFetch(`/admin/inventory/${sellableLotId}/release`, jsonReq("POST", {}, adminHeaders))).status, 200);
+    const shipped = await apiFetch(`/admin/orders/${order._id}/shipments`, jsonReq("POST", {
+      carrier: "Delhivery",
+      trackingId: "DLV-123",
+      trackingUrl: "https://track.example.com/DLV-123",
+    }, adminHeaders));
+    assert.equal(shipped.status, 201);
+    const shipmentId = (await shipped.json()).data.id;
+
+    const delivered = await apiFetch(`/admin/shipments/${shipmentId}`, jsonReq("PATCH", { status: "delivered" }, adminHeaders));
+    assert.equal(delivered.status, 200);
+
+    // Deduplicated lifecycle notifications recorded
+    const notifCount = await NotificationJob.countDocuments({ orderId: order._id });
+    assert.equal(notifCount, 2);
+
+    // Post-delivery review -> moderate -> verify rating summary
+    const revRes = await apiFetch("/products/purecap-terra/reviews", jsonReq("POST", {
+      rating: 5,
+      title: "Clean & solid",
+      text: "Easy to wash gasket and reliable cycle.",
+    }, buyerHeaders));
+    assert.equal(revRes.status, 201);
+    const reviewId = (await revRes.json()).data.id;
+
+    assert.equal((await apiFetch(`/admin/reviews/${reviewId}`, jsonReq("PATCH", { status: "published" }, adminHeaders))).status, 200);
+    const pubReviews = await (await apiFetch("/products/purecap-terra/reviews")).json();
+    assert.equal(pubReviews.data.length, 1);
+    const refreshedProd = await (await apiFetch("/products/purecap-terra")).json();
+    assert.equal(refreshedProd.data.ratingSummary.average, 5);
+    assert.equal(refreshedProd.data.ratingSummary.count, 1);
+
+    // Soft-archiving: ordered product/variant archives instead of deleting; unordered variant deletes
+    const delUnorderedVar = await apiFetch(`/admin/variants/${secondaryVariantId}`, { method: "DELETE", headers: adminHeaders });
+    assert.equal((await delUnorderedVar.json()).data.deleted, true);
+
+    const delOrderedProd = await apiFetch(`/admin/products/${productId}`, { method: "DELETE", headers: adminHeaders });
+    const delProdData = (await delOrderedProd.json()).data;
+    assert.equal(delProdData.archived, true);
+    assert.equal(delProdData.deleted, false);
+
+    // Audit log & Analytics CSV export
+    const auditData = await (await apiFetch("/admin/audit", { headers: adminHeaders })).json();
+    assert.ok(auditData.data.length >= 5);
+    const analyticsData = await (await apiFetch("/admin/analytics", { headers: adminHeaders })).json();
+    assert.equal(analyticsData.data.paidOrders, 1);
+    assert.equal(analyticsData.data.revenuePaise, 299900);
+    const csvRes = await apiFetch("/admin/analytics/export", { headers: adminHeaders });
+    assert.equal(csvRes.status, 200);
+    assert.match(await csvRes.text(), /date_utc,paid_orders,gross_collected_paise/);
+
+    // Newsletter opt-in + abandoned cart reminder skipping recent purchaser
+    await apiFetch("/newsletter/subscribe", jsonReq("POST", { email: "buyer@purecap.test", consent: true }));
+    assert.equal(await NewsletterSubscriber.countDocuments({ email: "buyer@purecap.test", status: "subscribed" }), 1);
+    const abSummary = await dispatchAbandonedCartReminders(config, { olderThanHours: 0 });
+    assert.equal(abSummary.sent, 0);
+  });
+});

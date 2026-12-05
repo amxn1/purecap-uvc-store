@@ -1,7 +1,8 @@
 import mongoose from "mongoose";
 import { z } from "zod";
+import { recordAudit } from "./audit.js";
 import { ApiError, objectId, send, slug } from "./http.js";
-import { Coupon, HomepageContent, Inventory, Product, Review, Variant } from "./models/index.js";
+import { Coupon, HomepageContent, Inventory, Order, Product, Review, Variant } from "./models/index.js";
 
 export const demoVariantId = "000000000000000000000011";
 const demo = {
@@ -46,6 +47,29 @@ const quoteSchema = z.object({
   couponCode: z.string().trim().min(1).max(40).optional()
 }).strict();
 
+const hexColor = z.string().trim().regex(/^#[0-9a-fA-F]{6}$/);
+const variantCreateSchema = z.object({
+  sku: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{2,64}$/).optional(),
+  capacityMl: z.coerce.number().int().min(100).max(5000),
+  color: z.string().trim().min(1).max(40),
+  colorCode: hexColor.default("#2d4c37"),
+  pricePaise: z.coerce.number().int().min(100).max(100_000_000),
+  availableQuantity: z.coerce.number().int().min(0).max(100_000).default(0),
+  status: z.enum(["draft", "active", "archived"]).default("active"),
+  imageUrl: z.string().trim().min(1).max(500).optional(),
+}).strict();
+
+const variantPatchSchema = z.object({
+  sku: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{2,64}$/).optional(),
+  capacityMl: z.coerce.number().int().min(100).max(5000).optional(),
+  color: z.string().trim().min(1).max(40).optional(),
+  colorCode: hexColor.optional(),
+  pricePaise: z.coerce.number().int().min(100).max(100_000_000).optional(),
+  availableQuantity: z.coerce.number().int().min(0).max(100_000).optional(),
+  status: z.enum(["draft", "active", "archived"]).optional(),
+  imageUrl: z.string().trim().min(1).max(500).optional(),
+}).strict();
+
 function databaseMode(config) {
   if (mongoose.connection.readyState === 1) return true;
   if (!config.mongoUri && config.allowDemoCatalog) return false;
@@ -83,7 +107,7 @@ export async function withAvailability(variants) {
   if (!variants.length) return [];
   const ids = variants.map((variant) => variant._id);
   const lots = await Inventory.aggregate([
-    { $match: { variantId: { $in: ids }, status: "available" } },
+    { $match: { variantId: { $in: ids }, status: "available", kind: { $ne: "spare" } } },
     { $group: { _id: "$variantId", quantity: { $sum: {
       $max: [0, { $subtract: [{ $subtract: ["$onHand", "$reserved"] }, "$held"] }]
     } } } }
@@ -96,10 +120,13 @@ function mediaView(gallery) {
   return (gallery || []).map(({ url, alt }) => ({ url, alt }));
 }
 
-function variantView(variant) {
-  const { _id, sku, capacityMl, color, colorCode, pricePaise, currency, availableQuantity, gallery } = variant;
-  return { id: String(_id), sku, capacityMl, color, colorCode, pricePaise, currency, availableQuantity,
-    gallery: mediaView(gallery) };
+function variantView(variant, includeStatus = false) {
+  const { _id, sku, capacityMl, color, colorCode, pricePaise, currency, availableQuantity, gallery, status } = variant;
+  return {
+    id: String(_id), sku, capacityMl, color, colorCode, pricePaise, currency, availableQuantity,
+    gallery: mediaView(gallery),
+    ...(includeStatus && status ? { status } : {}),
+  };
 }
 
 function cardView(product) {
@@ -108,11 +135,20 @@ function cardView(product) {
     ...(backdropColor ? { backdropColor } : {}), gallery: mediaView(gallery) };
 }
 
-function productView(product) {
-  const { description, specs, approvedClaims, seo, ratingSummary, variants, relatedProducts = [], isDemo } = product;
-  return { ...cardView(product), description, specs: specs || {}, approvedClaims: approvedClaims || [],
-    seo: seo || {}, ratingSummary, variants: variants.map(variantView), relatedProducts: relatedProducts.map(cardView),
-    isDemo: Boolean(isDemo) };
+function productView(product, includeAdminFields = false) {
+  const { description, specs, approvedClaims, seo, ratingSummary, variants, relatedProducts = [], isDemo, status, usage, care } = product;
+  return {
+    ...cardView(product),
+    description,
+    specs: specs instanceof Map ? Object.fromEntries(specs) : (specs || {}),
+    approvedClaims: approvedClaims || [],
+    seo: seo || {},
+    ratingSummary,
+    variants: variants.map((v) => variantView(v, includeAdminFields)),
+    relatedProducts: relatedProducts.map(cardView),
+    isDemo: Boolean(isDemo),
+    ...(includeAdminFields ? { status: status || "published", usage, care } : {}),
+  };
 }
 
 function sortOrder(sort) {
@@ -146,6 +182,30 @@ async function couponDiscount(code, items, available, usingDatabase) {
   return coupon.type === "percent"
     ? Math.min(eligibleTotal, Math.floor(eligibleTotal * coupon.value / 100))
     : Math.min(eligibleTotal, coupon.value);
+}
+
+async function setVariantStock(variantId, availableQuantity, actorId) {
+  const lot = await Inventory.findOne({ variantId, kind: { $ne: "spare" } });
+  if (lot) {
+    const nextOnHand = availableQuantity + (lot.reserved || 0) + (lot.held || 0);
+    const delta = nextOnHand - lot.onHand;
+    lot.onHand = nextOnHand;
+    if (delta !== 0) {
+      lot.movements.push({ actorId, kind: "adjustment", quantity: delta, reason: "Catalog stock update" });
+    }
+    await lot.save();
+    return;
+  }
+  await Inventory.create({
+    variantId,
+    kind: "sellable",
+    lotCode: "DEFAULT-LOT",
+    onHand: availableQuantity,
+    reserved: 0,
+    held: 0,
+    status: "available",
+    movements: [{ actorId, kind: "receipt", quantity: availableQuantity, reason: "Initial stock" }],
+  });
 }
 
 export function catalogHandlers(config) {
@@ -262,17 +322,28 @@ export function catalogHandlers(config) {
 
     async adminList(_req, res) {
       if (!databaseMode(config)) {
-        return send(res, [productView(demo)], { meta: { page: 1, limit: 50, total: 1 } });
+        return send(res, [productView(demo, true)], { meta: { page: 1, limit: 50, total: 1 } });
       }
       const rows = await Product.find({}).sort({ featured: -1, createdAt: -1 }).limit(100).lean();
-      const variants = await withAvailability(await Variant.find({ productId: { $in: rows.map((r) => r._id) } }).lean());
+      const variants = await withAvailability(await Variant.find({ productId: { $in: rows.map((r) => r._id) } }).sort({ pricePaise: 1, _id: 1 }).lean());
       const byProduct = new Map();
       for (const v of variants) {
         const key = String(v.productId);
         byProduct.set(key, [...(byProduct.get(key) || []), v]);
       }
-      const items = rows.map((p) => productView({ ...p, variants: byProduct.get(String(p._id)) || [] }));
+      const items = rows.map((p) => productView({ ...p, variants: byProduct.get(String(p._id)) || [] }, true));
       return send(res, items, { meta: { page: 1, limit: 100, total: items.length } });
+    },
+
+    async adminGet(req, res) {
+      if (!databaseMode(config)) {
+        if (req.params.id !== demo._id) throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
+        return send(res, productView(demo, true));
+      }
+      const product = await Product.findById(req.params.id).lean();
+      if (!product) throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
+      const variants = await withAvailability(await Variant.find({ productId: product._id }).sort({ pricePaise: 1, _id: 1 }).lean());
+      return send(res, productView({ ...product, variants }, true));
     },
 
     async adminCreate(req, res) {
@@ -284,14 +355,17 @@ export function catalogHandlers(config) {
         slug: slug.optional(),
         shortDescription: z.string().trim().min(1).max(320).default("Vacuum-insulated stainless steel bottle with closed-cap UV-C cycle."),
         description: z.string().trim().min(1).max(12000).optional(),
+        status: z.enum(["draft", "published", "archived"]).default("published"),
         featured: z.boolean().default(true),
         color: z.string().trim().min(1).max(40).default("Forest"),
-        colorCode: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/).default("#2d4c37"),
-        backdropColor: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/).default("#9BB89F"),
+        colorCode: hexColor.default("#2d4c37"),
+        backdropColor: hexColor.default("#9BB89F"),
         capacityMl: z.coerce.number().int().min(100).max(5000).default(500),
         pricePaise: z.coerce.number().int().min(100).max(100_000_000),
         availableQuantity: z.coerce.number().int().min(0).max(100_000).default(12),
+        sku: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{2,64}$/).optional(),
         imageUrl: z.string().trim().min(1).max(500).default("/images/purecap-hero.webp"),
+        approvedClaims: z.array(z.string().trim().min(1).max(500)).max(20).optional(),
       }).strict();
       const input = schema.parse(req.body);
       const productSlug = input.slug || input.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || `bottle-${Date.now()}`;
@@ -300,13 +374,14 @@ export function catalogHandlers(config) {
         title: input.title,
         shortDescription: input.shortDescription,
         description: input.description || input.shortDescription,
-        status: "published",
+        status: input.status,
         featured: input.featured,
         backdropColor: input.backdropColor,
+        approvedClaims: input.approvedClaims || [],
         gallery: [{ url: input.imageUrl, alt: `${input.title} in ${input.color}` }],
         specs: { Capacity: `${input.capacityMl} mL nominal`, Body: "Vacuum-insulated stainless steel", Charging: "USB-C", Cycle: "Manual, closed-cap UV-C" },
       });
-      const sku = `${productSlug.toUpperCase()}-${input.capacityMl}-${Date.now().toString(36).toUpperCase()}`;
+      const sku = input.sku || `${productSlug.toUpperCase()}-${input.capacityMl}-${Date.now().toString(36).toUpperCase()}`;
       const variant = await Variant.create({
         productId: product._id,
         sku,
@@ -315,10 +390,11 @@ export function catalogHandlers(config) {
         colorCode: input.colorCode,
         pricePaise: input.pricePaise,
         currency: "INR",
-        status: "active",
+        status: input.status === "archived" ? "archived" : "active",
       });
-      await Inventory.create({ variantId: variant._id, lotCode: "DEFAULT-LOT", onHand: input.availableQuantity, reserved: 0, held: 0, status: "available" });
-      return send(res, productView({ ...product.toObject(), variants: [{ ...variant.toObject(), availableQuantity: input.availableQuantity }] }), { status: 201 });
+      await setVariantStock(variant._id, input.availableQuantity, req.user._id);
+      await recordAudit(req, { action: "product.create", targetType: "Product", targetId: product._id, metadata: { slug: product.slug, sku } });
+      return send(res, productView({ ...product.toObject(), variants: [{ ...variant.toObject(), availableQuantity: input.availableQuantity }] }, true), { status: 201 });
     },
 
     async adminUpdate(req, res) {
@@ -327,7 +403,13 @@ export function catalogHandlers(config) {
       }
       const patchSchema = z.object({
         title: z.string().trim().min(1).max(160).optional(),
+        shortDescription: z.string().trim().min(1).max(320).optional(),
+        description: z.string().trim().min(1).max(12000).optional(),
+        status: z.enum(["draft", "published", "archived"]).optional(),
         featured: z.boolean().optional(),
+        backdropColor: hexColor.optional(),
+        approvedClaims: z.array(z.string().trim().min(1).max(500)).max(20).optional(),
+        specs: z.record(z.string().trim().min(1).max(80), z.string().trim().min(1).max(300)).optional(),
         availableQuantity: z.coerce.number().int().min(0).max(100_000).optional(),
         pricePaise: z.coerce.number().int().min(100).max(100_000_000).optional(),
         imageUrl: z.string().trim().min(1).max(500).optional(),
@@ -336,57 +418,139 @@ export function catalogHandlers(config) {
       const product = await Product.findById(req.params.id);
       if (!product) throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
       if (input.title !== undefined) product.title = input.title;
+      if (input.shortDescription !== undefined) product.shortDescription = input.shortDescription;
+      if (input.description !== undefined) product.description = input.description;
+      if (input.status !== undefined) {
+        product.status = input.status;
+        if (input.status === "archived") product.featured = false;
+      }
       if (input.featured !== undefined) product.featured = input.featured;
+      if (input.backdropColor !== undefined) product.backdropColor = input.backdropColor;
+      if (input.approvedClaims !== undefined) product.approvedClaims = input.approvedClaims;
+      if (input.specs !== undefined) product.specs = input.specs;
       if (input.imageUrl !== undefined) {
         const rest = Array.isArray(product.gallery) ? product.gallery.slice(1) : [];
         product.gallery = [{ url: input.imageUrl, alt: `${product.title} product image` }, ...rest];
       }
       await product.save();
-      const variants = await Variant.find({ productId: product._id });
+      const variants = await Variant.find({ productId: product._id }).sort({ pricePaise: 1, _id: 1 });
       if (variants[0]) {
         if (input.pricePaise !== undefined) {
           variants[0].pricePaise = input.pricePaise;
           await variants[0].save();
         }
         if (input.availableQuantity !== undefined) {
-          const lot = await Inventory.findOne({ variantId: variants[0]._id });
-          if (lot) {
-            const nextOnHand = input.availableQuantity + (lot.reserved || 0) + (lot.held || 0);
-            const delta = nextOnHand - lot.onHand;
-            lot.onHand = nextOnHand;
-            if (delta !== 0) {
-              lot.movements.push({ actorId: req.user._id, kind: "adjustment", quantity: delta, reason: "Catalog stock update" });
-            }
-            await lot.save();
-          } else {
-            await Inventory.create({
-              variantId: variants[0]._id,
-              lotCode: "DEFAULT-LOT",
-              onHand: input.availableQuantity,
-              reserved: 0,
-              held: 0,
-              status: "available",
-              movements: [{ actorId: req.user._id, kind: "receipt", quantity: input.availableQuantity, reason: "Initial stock" }],
-            });
-          }
+          await setVariantStock(variants[0]._id, input.availableQuantity, req.user._id);
         }
       }
+      await recordAudit(req, { action: "product.update", targetType: "Product", targetId: product._id, metadata: { fields: Object.keys(input) } });
       const hydrated = await withAvailability(variants.map((v) => v.toObject()));
-      return send(res, productView({ ...product.toObject(), variants: hydrated }));
+      return send(res, productView({ ...product.toObject(), variants: hydrated }, true));
     },
 
     async adminDelete(req, res) {
       if (mongoose.connection.readyState !== 1) {
         throw new ApiError(503, "CATALOG_UNAVAILABLE", "Connect MongoDB to delete products.");
       }
-      const product = await Product.findByIdAndDelete(req.params.id);
+      const product = await Product.findById(req.params.id);
       if (!product) throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
+      const hasOrders = await Order.exists({ "items.productId": product._id });
+      if (hasOrders) {
+        product.status = "archived";
+        product.featured = false;
+        await product.save();
+        await Variant.updateMany({ productId: product._id }, { $set: { status: "archived" } });
+        await recordAudit(req, { action: "product.archive", targetType: "Product", targetId: product._id, metadata: { reason: "linked_to_orders" } });
+        return send(res, { archived: true, deleted: false, id: req.params.id });
+      }
+      await product.deleteOne();
       const variants = await Variant.find({ productId: product._id }).select("_id").lean();
       await Promise.all([
         Inventory.deleteMany({ variantId: { $in: variants.map((v) => v._id) } }),
         Variant.deleteMany({ productId: product._id }),
       ]);
-      return send(res, { deleted: true, id: req.params.id });
-    }
+      await recordAudit(req, { action: "product.delete", targetType: "Product", targetId: product._id, metadata: { slug: product.slug } });
+      return send(res, { deleted: true, archived: false, id: req.params.id });
+    },
+
+    async adminListVariants(req, res) {
+      if (!databaseMode(config)) {
+        if (req.params.id !== demo._id) throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
+        return send(res, demo.variants.map((v) => variantView(v, true)));
+      }
+      const exists = await Product.exists({ _id: req.params.id });
+      if (!exists) throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
+      const variants = await withAvailability(await Variant.find({ productId: req.params.id }).sort({ pricePaise: 1, _id: 1 }).lean());
+      return send(res, variants.map((v) => variantView(v, true)));
+    },
+
+    async adminCreateVariant(req, res) {
+      if (mongoose.connection.readyState !== 1) {
+        throw new ApiError(503, "CATALOG_UNAVAILABLE", "Connect MongoDB to create variants.");
+      }
+      const product = await Product.findById(req.params.id);
+      if (!product) throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
+      const input = variantCreateSchema.parse(req.body);
+      const sku = input.sku || `${product.slug.toUpperCase()}-${input.capacityMl}-${input.color.toUpperCase().replace(/[^A-Z0-9]+/g, "")}-${Date.now().toString(36).toUpperCase()}`;
+      const variant = await Variant.create({
+        productId: product._id,
+        sku,
+        capacityMl: input.capacityMl,
+        color: input.color,
+        colorCode: input.colorCode,
+        pricePaise: input.pricePaise,
+        currency: "INR",
+        status: input.status,
+        ...(input.imageUrl ? { gallery: [{ url: input.imageUrl, alt: `${product.title} in ${input.color}` }] } : {}),
+      });
+      await setVariantStock(variant._id, input.availableQuantity, req.user._id);
+      await recordAudit(req, { action: "variant.create", targetType: "Variant", targetId: variant._id, metadata: { productId: String(product._id), sku } });
+      return send(res, variantView({ ...variant.toObject(), availableQuantity: input.availableQuantity }, true), { status: 201 });
+    },
+
+    async adminUpdateVariant(req, res) {
+      if (mongoose.connection.readyState !== 1) {
+        throw new ApiError(503, "CATALOG_UNAVAILABLE", "Connect MongoDB to update variants.");
+      }
+      const input = variantPatchSchema.parse(req.body);
+      const variant = await Variant.findById(req.params.id);
+      if (!variant) throw new ApiError(404, "VARIANT_NOT_FOUND", "Variant not found.");
+      if (input.sku !== undefined) variant.sku = input.sku;
+      if (input.capacityMl !== undefined) variant.capacityMl = input.capacityMl;
+      if (input.color !== undefined) variant.color = input.color;
+      if (input.colorCode !== undefined) variant.colorCode = input.colorCode;
+      if (input.pricePaise !== undefined) variant.pricePaise = input.pricePaise;
+      if (input.status !== undefined) variant.status = input.status;
+      if (input.imageUrl !== undefined) {
+        const rest = Array.isArray(variant.gallery) ? variant.gallery.slice(1) : [];
+        variant.gallery = [{ url: input.imageUrl, alt: `${variant.color} variant image` }, ...rest];
+      }
+      await variant.save();
+      if (input.availableQuantity !== undefined) {
+        await setVariantStock(variant._id, input.availableQuantity, req.user._id);
+      }
+      await recordAudit(req, { action: "variant.update", targetType: "Variant", targetId: variant._id, metadata: { fields: Object.keys(input) } });
+      const [hydrated] = await withAvailability([variant.toObject()]);
+      return send(res, variantView(hydrated, true));
+    },
+
+    async adminDeleteVariant(req, res) {
+      if (mongoose.connection.readyState !== 1) {
+        throw new ApiError(503, "CATALOG_UNAVAILABLE", "Connect MongoDB to archive variants.");
+      }
+      const variant = await Variant.findById(req.params.id);
+      if (!variant) throw new ApiError(404, "VARIANT_NOT_FOUND", "Variant not found.");
+      const hasOrders = await Order.exists({ "items.variantId": variant._id });
+      if (hasOrders) {
+        variant.status = "archived";
+        await variant.save();
+        await recordAudit(req, { action: "variant.archive", targetType: "Variant", targetId: variant._id, metadata: { sku: variant.sku } });
+        return send(res, { archived: true, deleted: false, id: req.params.id });
+      }
+      await variant.deleteOne();
+      await Inventory.deleteMany({ variantId: variant._id });
+      await recordAudit(req, { action: "variant.delete", targetType: "Variant", targetId: variant._id, metadata: { sku: variant.sku } });
+      return send(res, { deleted: true, archived: false, id: req.params.id });
+    },
   };
 }

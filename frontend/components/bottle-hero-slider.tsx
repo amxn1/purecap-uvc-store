@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { HomeContent, Product } from "@/lib/catalog";
 import { PureCapBottle3D } from "./purecap-bottle-3d";
+import { InstallAppButton } from "./pwa-install";
 import { useStore } from "./store-state";
 
 type PieceKind = "cap" | "droplet";
@@ -212,6 +213,7 @@ export function BottleHeroSlider({ initialProducts = [], homeContent }: { initia
 
   const cmsHeroTitle = !homeContent?.isDemo ? homeContent?.hero?.title?.trim() : "";
   const cmsHeroDescription = !homeContent?.isDemo ? homeContent?.hero?.description?.trim() : "";
+  const cmsTestimonials = !homeContent?.isDemo ? (homeContent?.testimonials ?? []).filter((t) => t.quote?.trim() && t.author?.trim()) : [];
 
   const [active, setActive] = useState(initialSlideIndex);
   const [wordStyles, setWordStyles] = useState<{ fontSize: string; letterSpacing: string; top: string }[]>(() =>
@@ -383,7 +385,7 @@ export function BottleHeroSlider({ initialProducts = [], homeContent }: { initia
 
       requestAnimationFrame(tick);
     },
-    [updateUnderline]
+    [slides.length, updateUnderline]
   );
 
   useEffect(() => {
@@ -666,6 +668,7 @@ export function BottleHeroSlider({ initialProducts = [], homeContent }: { initia
           </div>
 
           <div ref={accountRef} className="hero-account is-hidden">
+            <InstallAppButton className="hero-install-btn" label="Install App" />
             <Link href="/cart">Cart{cartCount > 0 ? ` (${cartCount})` : ""}</Link>
             <span className="hero-account-sep" aria-hidden="true">
               |
@@ -673,6 +676,10 @@ export function BottleHeroSlider({ initialProducts = [], homeContent }: { initia
             <Link href={customer ? "/account" : "/signup"}>{customer ? "Account" : "Register"}</Link>
           </div>
         </header>
+
+        <div className="hero-install-mobile">
+          <InstallAppButton className="hero-install-pill" label="Install App" />
+        </div>
 
         <button
           ref={prevBtnRef}
@@ -686,10 +693,15 @@ export function BottleHeroSlider({ initialProducts = [], homeContent }: { initia
           </svg>
         </button>
 
-        {(cmsHeroTitle || cmsHeroDescription) && (
+        {(cmsHeroTitle || cmsHeroDescription || cmsTestimonials.length > 0) && (
           <div className="hero-cms-caption">
             {cmsHeroTitle && <p className="hero-cms-title">{cmsHeroTitle}</p>}
             {cmsHeroDescription && <p className="hero-cms-desc">{cmsHeroDescription}</p>}
+            {cmsTestimonials.length > 0 && (
+              <p className="hero-cms-desc" style={{ marginTop: "calc(6 * var(--n))", fontStyle: "italic" }}>
+                “{cmsTestimonials[0].quote}” — {cmsTestimonials[0].author}
+              </p>
+            )}
           </div>
         )}
 

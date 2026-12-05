@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { once } from "node:events";
 import test from "node:test";
+import { adminCrudHandlers } from "../src/admin-crud.js";
+import { escapeCsvCell } from "../src/analytics.js";
 import { createApp } from "../src/app.js";
-import { demoVariantId } from "../src/catalog.js";
+import { catalogHandlers, demoVariantId } from "../src/catalog.js";
 import { getConfig } from "../src/config.js";
 import { ApiError } from "../src/http.js";
-import { Coupon, Inventory } from "../src/models/index.js";
+import { AuditEvent, Coupon, Inventory, NotificationJob } from "../src/models/index.js";
+import { dispatchAbandonedCartReminders, dispatchOrderNotification } from "../src/notifications.js";
 import { orderHandlers } from "../src/orders.js";
 
 async function testApi(context, environment = {}) {
@@ -147,5 +150,83 @@ test("newsletter schemas accept consent/tokens and model invariants validate", a
   await assert.rejects(
     () => orders.ship({ params: { id: demoVariantId }, body: { carrier: "Delhivery", trackingId: "TRK1" }, user: { _id: demoVariantId } }, {}),
     (error) => error instanceof ApiError && error.status === 503 && error.code === "SERVICE_UNAVAILABLE",
+  );
+});
+
+test("CSV escaping neutralizes formulas and new models/handlers enforce boundaries", async (context) => {
+  assert.equal(escapeCsvCell("2026-12-04"), "2026-12-04");
+  assert.equal(escapeCsvCell("=CMD()"), "'=CMD()");
+  assert.equal(escapeCsvCell("+1+1"), "'+1+1");
+  assert.equal(escapeCsvCell("-10"), "'-10");
+  assert.equal(escapeCsvCell("@SUM(A1)"), "'@SUM(A1)");
+  assert.equal(escapeCsvCell('a,"b"'), '"a,""b"""');
+
+  // Spare inventory, AuditEvent, and NotificationJob model validation
+  const spareLot = new Inventory({ variantId: demoVariantId, kind: "spare", lotCode: "CAP-SPARE-1", onHand: 10 });
+  await assert.doesNotReject(() => spareLot.validate());
+
+  const audit = new AuditEvent({ actorId: demoVariantId, action: "inventory.hold", targetType: "Inventory", targetId: demoVariantId });
+  await assert.doesNotReject(() => audit.validate());
+
+  const notif = new NotificationJob({ dedupeKey: "order_shipped:1:2", kind: "order_shipped", recipientEmail: "buyer@example.com" });
+  await assert.doesNotReject(() => notif.validate());
+
+  // Admin variant/audit/notification routes require staff auth
+  const request = await testApi(context);
+  for (const path of [
+    `/admin/products/000000000000000000000001`,
+    `/admin/products/000000000000000000000001/variants`,
+    "/admin/audit",
+  ]) {
+    assert.equal((await request(path)).status, 401);
+  }
+
+  // Catalog handler demo reads & disconnected-DB guards
+  const catalog = catalogHandlers(getConfig());
+  let captured;
+  const mockRes = { status() { return this; }, json(payload) { captured = payload; return payload; } };
+  await catalog.adminGet({ params: { id: "000000000000000000000001" } }, mockRes);
+  assert.equal(captured.data.slug, "purecap-one");
+  await catalog.adminListVariants({ params: { id: "000000000000000000000001" } }, mockRes);
+  assert.equal(captured.data.length, 1);
+
+  await assert.rejects(
+    () => catalog.adminCreateVariant({ params: { id: "000000000000000000000001" }, body: {}, user: { _id: demoVariantId } }, mockRes),
+    (error) => error instanceof ApiError && error.status === 503 && error.code === "CATALOG_UNAVAILABLE",
+  );
+
+  // Bulk media sign validates file types and sizes per file
+  const crud = adminCrudHandlers(getConfig({
+    CLOUDINARY_CLOUD_NAME: "demo-cloud",
+    CLOUDINARY_API_KEY: "demo-key",
+    CLOUDINARY_API_SECRET: "demo-secret",
+  }));
+  await crud.signMedia({
+    body: {
+      folder: "purecap",
+      files: [
+        { filename: "bottle.webp", contentType: "image/webp", sizeBytes: 512_000 },
+        { filename: "script.svg", contentType: "image/svg+xml", sizeBytes: 4096 },
+        { filename: "huge.png", contentType: "image/png", sizeBytes: 15_000_000 },
+      ],
+    },
+  }, mockRes);
+  assert.equal(captured.data.files.length, 3);
+  assert.equal(captured.data.files[0].ok, true);
+  assert.equal(captured.data.files[1].ok, false);
+  assert.equal(captured.data.files[2].ok, false);
+
+  // Disconnected DB guards for new admin CRUD & notification helpers
+  await assert.rejects(
+    () => crud.listAudit({}, mockRes),
+    (error) => error instanceof ApiError && error.status === 503 && error.code === "SERVICE_UNAVAILABLE",
+  );
+  assert.deepEqual(
+    await dispatchOrderNotification(getConfig(), { kind: "order_shipped", order: { _id: demoVariantId } }),
+    { status: "skipped", reason: "db_unavailable" },
+  );
+  assert.deepEqual(
+    await dispatchAbandonedCartReminders(getConfig()),
+    { processed: 0, sent: 0, skipped: 0 },
   );
 });

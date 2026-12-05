@@ -1,7 +1,9 @@
 import mongoose from "mongoose";
 import { z } from "zod";
+import { recordAudit } from "./audit.js";
 import { ApiError, send } from "./http.js";
 import { Inventory, Order, Shipment } from "./models/index.js";
+import { dispatchOrderNotification } from "./notifications.js";
 
 const pagination = {
   page: z.coerce.number().int().min(1).max(10_000).default(1),
@@ -131,12 +133,13 @@ export function orderHandlers(config) {
         { $set: { fulfillmentStatus: status }, $push: { statusHistory: { status, note, actorId: req.user._id } } },
         { new: true, runValidators: true });
       if (!order) throw conflict("Only pending orders can move to processing.");
+      await recordAudit(req, { action: "order.processing", targetType: "Order", targetId: order._id, metadata: { reference: order.reference, note } });
       return send(res, orderView(order, { staff: true }));
     },
     async ship(req, res) {
       assertDbReady();
       const { note, ...tracking } = shipmentInput.parse(req.body);
-      const shipment = await mongoose.connection.transaction(async (session) => {
+      const { order, shipment } = await mongoose.connection.transaction(async (session) => {
         const order = await Order.findOne({ _id: req.params.id, ...(config.production ? { isDevelopmentFixture: false } : {}) }).session(session);
         if (!order) throw orderMissing();
         if (order.fulfillmentStatus !== "processing") throw conflict("The order must be processing.");
@@ -155,14 +158,16 @@ export function orderHandlers(config) {
         const [created] = await Shipment.create([{ ...tracking, orderId: order._id, status: "shipped", shippedAt: at,
           events: [event], lines: allocations.map(({ lineId, inventoryId, quantity }) =>
             ({ lineId, inventoryId, quantity })) }], { session });
-        return created;
+        return { order, shipment: created };
       });
+      await recordAudit(req, { action: "order.ship", targetType: "Order", targetId: order._id, metadata: { shipmentId: String(shipment._id), carrier: shipment.carrier, trackingId: shipment.trackingId } });
+      await dispatchOrderNotification(config, { kind: "order_shipped", order, shipment }).catch(() => {});
       return send(res, shipmentView(shipment), { status: 201 });
     },
     async deliver(req, res) {
       assertDbReady();
       const { note } = z.object({ status: z.literal("delivered"), note: optionalNote }).strict().parse(req.body);
-      const shipment = await mongoose.connection.transaction(async (session) => {
+      const { order, shipment } = await mongoose.connection.transaction(async (session) => {
         const tracking = await Shipment.findById(req.params.id).session(session);
         if (!tracking) throw new ApiError(404, "SHIPMENT_NOT_FOUND", "Shipment not found.");
         const order = await Order.findOne({ _id: tracking.orderId, ...(config.production ? { isDevelopmentFixture: false } : {}) }).session(session);
@@ -179,8 +184,10 @@ export function orderHandlers(config) {
         order.statusHistory.push(event);
         await tracking.save({ session });
         await order.save({ session });
-        return tracking;
+        return { order, shipment: tracking };
       });
+      await recordAudit(req, { action: "order.deliver", targetType: "Order", targetId: order._id, metadata: { shipmentId: String(shipment._id), note } });
+      await dispatchOrderNotification(config, { kind: "order_delivered", order, shipment }).catch(() => {});
       return send(res, shipmentView(shipment));
     }
   };
