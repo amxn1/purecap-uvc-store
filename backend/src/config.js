@@ -41,6 +41,8 @@ export function getConfig(env = process.env) {
     razorpayKeySecret: env.RAZORPAY_KEY_SECRET || "",
     razorpayWebhookSecret: env.RAZORPAY_WEBHOOK_SECRET || "",
     reservationTtlMinutes,
+    seedAdminEmail: (env.SEED_ADMIN_EMAIL || "").trim().toLowerCase(),
+    seedAdminPassword: env.SEED_ADMIN_PASSWORD || "",
   };
 }
 

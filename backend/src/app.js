@@ -4,7 +4,7 @@ import express, { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 import { z } from "zod";
-import { accountRouter, customerAuth, permit, requireRole, staffAuth } from "./auth.js";
+import { accountRouter, customerAuth, ensureBootstrapSuperAdmin, permit, requireRole, staffAuth } from "./auth.js";
 import { adminCrudHandlers } from "./admin-crud.js";
 import { analyticsHandlers } from "./analytics.js";
 import { catalogHandlers } from "./catalog.js";
@@ -105,10 +105,17 @@ export function createApp(config = getConfig()) {
   }), cookieParser());
 
   const router = Router();
+  let adminBootstrapPromise = null;
   router.use(async (req, _res, next) => {
     if (req.path !== "/health" && config.mongoUri) {
       try {
-        await ensureDbConnection(config.mongoUri);
+        const connected = await ensureDbConnection(config.mongoUri);
+        if (connected && config.seedAdminEmail && config.seedAdminPassword) {
+          if (!adminBootstrapPromise) {
+            adminBootstrapPromise = ensureBootstrapSuperAdmin(config).catch(() => {});
+          }
+          await adminBootstrapPromise;
+        }
       } catch (error) {
         console.error("MongoDB did not connect. Database operations are unavailable.", { errorType: error.name });
       }

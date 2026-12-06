@@ -32,6 +32,37 @@ export function authLimiter() {
     legacyHeaders: false, handler: rateLimitHandler });
 }
 
+/**
+ * Idempotently ensure a bootstrap super_admin exists when SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD are set.
+ */
+export async function ensureBootstrapSuperAdmin(config) {
+  const emailValue = (config.seedAdminEmail || "").trim().toLowerCase();
+  const passValue = config.seedAdminPassword || "";
+  if (!emailValue || !passValue) return false;
+  if (!z.string().email().max(254).safeParse(emailValue).success) return false;
+  if (passValue.length < 8 || Buffer.byteLength(passValue, "utf8") > 72) return false;
+  if (mongoose.connection.readyState !== 1) return false;
+
+  const existing = await User.findOne({ email: emailValue }).lean();
+  if (existing) return existing.accountType === "staff" && existing.role === "super_admin";
+
+  const passwordHash = await bcrypt.hash(passValue, passwordCost);
+  await User.findOneAndUpdate(
+    { email: emailValue },
+    {
+      $setOnInsert: {
+        name: "Store Super Admin",
+        accountType: "staff",
+        role: "super_admin",
+        passwordHash,
+        verifiedAt: new Date(),
+      },
+    },
+    { upsert: true, runValidators: true },
+  );
+  return true;
+}
+
 function authError(message = "Sign in to continue.") {
   return new ApiError(401, "AUTH_REQUIRED", message);
 }

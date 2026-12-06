@@ -719,6 +719,26 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
       const concOrderDoc = await Order.findById(concOrder.orderId).lean();
       assert.equal(concOrderDoc.paymentStatus, "refunded");
       assert.equal(concOrderDoc.refundedPaise, concOrder.amountPaise);
+
+      // Seed admin bootstrap creates a super_admin idempotently and allows staff login
+      const bootApp = createApp(getConfig({
+        ...TEST_ENV_BASE,
+        MONGODB_URI: mongoUri,
+        SEED_ADMIN_EMAIL: "bootstrap@purecap.test",
+        SEED_ADMIN_PASSWORD: "BootPassword123!",
+      }));
+      const bootServer = bootApp.listen(0, "127.0.0.1");
+      await once(bootServer, "listening");
+      try {
+        const bootUrl = `http://127.0.0.1:${bootServer.address().port}/api`;
+        const loginBoot = await fetch(`${bootUrl}/admin/auth/login`, jsonReq("POST", {
+          email: "bootstrap@purecap.test",
+          password: "BootPassword123!",
+        }));
+        assert.equal(loginBoot.status, 200);
+      } finally {
+        await new Promise((resolve) => bootServer.close(resolve));
+      }
     } finally {
       await new Promise((resolve) => payServer.close(resolve));
     }
