@@ -109,6 +109,17 @@ async function releaseReservationLots(reservation, status, session = null) {
   }
 }
 
+async function restoreCouponRedemption(orderId, couponCode) {
+  if (!couponCode) return;
+  await Coupon.updateOne(
+    { code: couponCode, "redemptions.orderId": orderId, redeemedCount: { $gt: 0 } },
+    {
+      $inc: { redeemedCount: -1 },
+      $pull: { redemptions: { orderId } },
+    },
+  );
+}
+
 /**
  * Atomically expire overdue unpaid reservations and restore their reserved inventory.
  */
@@ -124,13 +135,15 @@ export async function releaseExpiredReservations() {
     );
     if (!expired) break;
     await releaseReservationLots(expired, "expired");
-    await Order.updateOne(
+    const expiredOrder = await Order.findOneAndUpdate(
       { _id: expired.orderId, paymentStatus: { $in: ["unpaid", "pending"] } },
       {
         $set: { paymentStatus: "failed", fulfillmentStatus: "cancelled" },
         $push: { statusHistory: { status: "cancelled", at: now, note: "Payment window expired; stock released" } },
       },
-    );
+      { new: true },
+    ).lean();
+    await restoreCouponRedemption(expired.orderId, expiredOrder?.couponCode);
     await PaymentAttempt.updateMany(
       { orderId: expired.orderId, status: "created" },
       { $set: { status: "failed", failureCode: "RESERVATION_EXPIRED", failureReason: "Payment session expired." } },
@@ -259,7 +272,10 @@ export function paymentHandlers(config) {
       // Idempotent replay check before mutating inventory
       const existingOrder = await Order.findOne({ idempotencyKey: input.idempotencyKey }).lean();
       if (existingOrder) {
-        if (existingOrder.userId && (!req.user || !existingOrder.userId.equals(req.user._id))) {
+        const sameOwner = existingOrder.userId
+          ? Boolean(req.user && existingOrder.userId.equals(req.user._id))
+          : !req.user && String(existingOrder.guestEmail || "").toLowerCase() === customerEmail.toLowerCase();
+        if (!sameOwner) {
           throw new ApiError(409, "IDEMPOTENCY_CONFLICT", "Idempotency key belongs to another checkout.");
         }
         const existingAttempt = await PaymentAttempt.findOne({ orderId: existingOrder._id }).sort({ createdAt: -1 }).lean();
@@ -488,6 +504,7 @@ export function paymentHandlers(config) {
           { $set: { status: "released", releasedAt: new Date() } },
         );
         await releaseReservationLots(createdReservation, "released");
+        await restoreCouponRedemption(createdOrder._id, createdOrder.couponCode);
         await Order.updateOne(
           { _id: createdOrder._id },
           {
@@ -541,6 +558,9 @@ export function paymentHandlers(config) {
       }
 
       if (order.paymentStatus === "paid") {
+        if (!attempt.providerPaymentId || attempt.providerPaymentId !== input.razorpayPaymentId) {
+          throw new ApiError(422, "PAYMENT_MISMATCH", "Payment details do not match this order.");
+        }
         const trackingToken = !order.userId ? signGuestTrackingToken(config, order._id, order.guestEmail) : undefined;
         return send(res, {
           orderId: String(order._id),
@@ -654,13 +674,15 @@ export function paymentHandlers(config) {
             );
             if (reservation) {
               await releaseReservationLots(reservation, "released");
-              await Order.updateOne(
+              const failedOrder = await Order.findOneAndUpdate(
                 { _id: attempt.orderId, paymentStatus: "pending" },
                 {
                   $set: { paymentStatus: "failed", fulfillmentStatus: "cancelled" },
                   $push: { statusHistory: { status: "cancelled", at: new Date(), note: "Payment failed; stock released" } },
                 },
-              );
+                { new: true },
+              ).lean();
+              await restoreCouponRedemption(attempt.orderId, failedOrder?.couponCode);
             }
           }
         }
@@ -710,30 +732,50 @@ export function paymentHandlers(config) {
         throw new ApiError(409, "PAYMENT_NOT_FOUND", "No captured Razorpay payment found for this order.");
       }
 
-      const refundDoc = await Refund.create({
-        orderId: order._id,
-        paymentAttemptId: attempt._id,
-        provider: "razorpay",
-        amountPaise,
-        currency: order.currency,
-        reason: input.reason || "Staff refund",
-        idempotencyKey,
-        status: "pending",
-        actorId: req.user._id,
-      });
+      // Atomically reserve refund capacity before contacting Razorpay to prevent concurrent double refunds.
+      const reservedOrder = await Order.findOneAndUpdate(
+        {
+          _id: order._id,
+          paymentStatus: { $in: ["paid", "partially_refunded"] },
+          $expr: { $lte: [{ $add: [{ $ifNull: ["$refundedPaise", 0] }, amountPaise] }, "$totalPaise"] },
+        },
+        { $inc: { refundedPaise: amountPaise } },
+        { new: true },
+      );
+      if (!reservedOrder) {
+        throw new ApiError(409, "REFUND_CONFLICT", "Refund exceeds remaining captured amount or another refund is in progress.");
+      }
 
       const rzp = createRazorpayClient(config);
+      let refundDoc;
       let providerRefund;
       try {
+        refundDoc = await Refund.create({
+          orderId: order._id,
+          paymentAttemptId: attempt._id,
+          provider: "razorpay",
+          amountPaise,
+          currency: order.currency,
+          reason: input.reason || "Staff refund",
+          idempotencyKey,
+          status: "pending",
+          actorId: req.user._id,
+        });
         providerRefund = await rzp.createRefund({
           paymentId: attempt.providerPaymentId,
           amountPaise,
           notes: { orderId: String(order._id), reference: order.reference, reason: refundDoc.reason },
         });
       } catch (error) {
-        refundDoc.status = "failed";
-        refundDoc.failureReason = String(error?.message || "Refund failed").slice(0, 500);
-        await refundDoc.save();
+        await Order.updateOne(
+          { _id: order._id, refundedPaise: { $gte: amountPaise } },
+          { $inc: { refundedPaise: -amountPaise } },
+        );
+        if (refundDoc) {
+          refundDoc.status = "failed";
+          refundDoc.failureReason = String(error?.message || "Refund failed").slice(0, 500);
+          await refundDoc.save();
+        }
         throw error;
       }
 
@@ -742,19 +784,39 @@ export function paymentHandlers(config) {
       refundDoc.processedAt = new Date();
       await refundDoc.save();
 
-      if (refundDoc.status === "processed") {
-        order.refundedPaise = (order.refundedPaise || 0) + amountPaise;
-        order.paymentStatus = order.refundedPaise >= order.totalPaise ? "refunded" : "partially_refunded";
-        order.statusHistory.push({
-          status: order.paymentStatus,
-          at: new Date(),
-          actorId: req.user._id,
-          note: `Refunded ₹${(amountPaise / 100).toFixed(2)} (${providerRefund.id})`,
-        });
-        await order.save();
-        if (order.paymentStatus === "refunded") {
-          await PaymentAttempt.updateOne({ _id: attempt._id }, { $set: { status: "refunded" } });
-        }
+      if (refundDoc.status === "failed") {
+        await Order.updateOne(
+          { _id: order._id, refundedPaise: { $gte: amountPaise } },
+          { $inc: { refundedPaise: -amountPaise } },
+        );
+      } else {
+        const nextStatus = reservedOrder.refundedPaise >= reservedOrder.totalPaise ? "refunded" : "partially_refunded";
+        await Order.updateOne(
+          { _id: order._id },
+          {
+            $push: {
+              statusHistory: {
+                status: nextStatus,
+                at: new Date(),
+                actorId: req.user._id,
+                note: `Refunded ₹${(amountPaise / 100).toFixed(2)} (${providerRefund.id})`,
+              },
+            },
+          },
+        );
+        await Order.updateOne(
+          { _id: order._id, $expr: { $gte: ["$refundedPaise", "$totalPaise"] } },
+          { $set: { paymentStatus: "refunded" } },
+        );
+        await Order.updateOne(
+          { _id: order._id, paymentStatus: "paid", $expr: { $gt: ["$refundedPaise", 0] } },
+          { $set: { paymentStatus: "partially_refunded" } },
+        );
+      }
+
+      const freshOrder = await Order.findById(order._id).lean();
+      if (freshOrder?.paymentStatus === "refunded") {
+        await PaymentAttempt.updateOne({ _id: attempt._id }, { $set: { status: "refunded" } });
       }
 
       await recordAudit(req, {
@@ -769,8 +831,8 @@ export function paymentHandlers(config) {
         providerRefundId: refundDoc.providerRefundId,
         amountPaise: refundDoc.amountPaise,
         status: refundDoc.status,
-        paymentStatus: order.paymentStatus,
-        refundedPaise: order.refundedPaise,
+        paymentStatus: freshOrder?.paymentStatus ?? order.paymentStatus,
+        refundedPaise: freshOrder?.refundedPaise ?? reservedOrder.refundedPaise,
       }, { status: 201 });
     },
   };

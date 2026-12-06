@@ -7,7 +7,7 @@ import { MongoMemoryReplSet } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import { createApp } from "../src/app.js";
 import { getConfig } from "../src/config.js";
-import { Inventory, NewsletterSubscriber, NotificationJob, Order, PaymentAttempt, Reservation, User } from "../src/models/index.js";
+import { Coupon, Inventory, NewsletterSubscriber, NotificationJob, Order, PaymentAttempt, Reservation, User } from "../src/models/index.js";
 import { dispatchAbandonedCartReminders } from "../src/notifications.js";
 import { releaseExpiredReservations } from "../src/payments.js";
 
@@ -124,7 +124,7 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
 
   // Seed super admin directly to drive staff & catalog flows
   const adminPasswordHash = await bcrypt.hash("AdminPass123!", 10);
-  await User.create({
+  const rootAdmin = await User.create({
     name: "Root Admin",
     email: "admin@purecap.test",
     accountType: "staff",
@@ -167,6 +167,22 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
       Authorization: `Bearer ${opsToken}`,
     }))).status, 403);
     assert.equal((await apiFetch("/admin/staff", { headers: { Authorization: `Bearer ${opsToken}` } })).status, 403);
+
+    // Super admin cannot block or demote themselves
+    const selfBlock = await apiFetch(`/admin/staff/${rootAdmin._id}`, jsonReq("PATCH", { blocked: true }, adminHeaders));
+    assert.equal(selfBlock.status, 409);
+    const selfDemote = await apiFetch(`/admin/staff/${rootAdmin._id}`, jsonReq("PATCH", { role: "staff" }, adminHeaders));
+    assert.equal(selfDemote.status, 409);
+
+    // Unsafe product imageUrl schemes/CSS-breaking characters are rejected
+    for (const unsafeUrl of ["javascript:alert(1)", 'https://example.com/bottle.webp")', "http://insecure.example/a.jpg"]) {
+      const badImage = await apiFetch("/admin/products", jsonReq("POST", {
+        title: "Unsafe Product",
+        pricePaise: 299900,
+        imageUrl: unsafeUrl,
+      }, adminHeaders));
+      assert.equal(badImage.status, 400);
+    }
 
     // Super admin creates product + adds second variant + updates variant
     const createdProd = await apiFetch("/admin/products", jsonReq("POST", {
@@ -511,6 +527,15 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
       assert.equal((await replayRes.json()).data.razorpayOrderId, winner.razorpayOrderId);
       assert.equal(rzpOrderSeq, ordersBeforeReplay);
 
+      // Guest idempotencyKey cannot be hijacked by another guestEmail
+      const hijackRes = await payFetch("/checkout/session", jsonReq("POST", {
+        items: [{ variantId: limitedVarId, quantity: 1 }],
+        shippingAddress: address,
+        guestEmail: "attacker@purecap.test",
+        idempotencyKey: winnerKey,
+      }));
+      assert.equal(hijackRes.status, 409);
+
       // Invalid signature rejected
       const badVerify = await payFetch("/checkout/verify", jsonReq("POST", {
         orderId: winner.orderId,
@@ -631,6 +656,69 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
       assert.equal(lotAfterExpiry.reserved, 1);
       const expAttempt = await PaymentAttempt.findOne({ orderId: expSession.orderId });
       assert.equal(expAttempt.status, "failed");
+
+      // Coupon redemption is restored when checkout expires or fails
+      await Coupon.create({
+        code: "RACE500",
+        type: "fixed",
+        value: 50000,
+        usageLimit: 1,
+        active: true,
+      });
+      const couponFailRes = await payFetch("/checkout/session", jsonReq("POST", {
+        items: [{ variantId: limitedVarId, quantity: 1 }],
+        shippingAddress: address,
+        guestEmail: "coupon-exp@purecap.test",
+        couponCode: "RACE500",
+        idempotencyKey: "idem-coupon-exp",
+      }));
+      assert.equal(couponFailRes.status, 201);
+      const couponFailSession = (await couponFailRes.json()).data;
+      assert.equal((await Coupon.findOne({ code: "RACE500" })).redeemedCount, 1);
+
+      await Reservation.updateOne({ orderId: couponFailSession.orderId }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+      assert.equal(await releaseExpiredReservations(), 1);
+      const restoredCoupon = await Coupon.findOne({ code: "RACE500" });
+      assert.equal(restoredCoupon.redeemedCount, 0);
+      assert.equal(restoredCoupon.redemptions.length, 0);
+
+      // Concurrent full refunds with distinct idempotencyKeys can only succeed once
+      const concCheckoutRes = await payFetch("/checkout/session", jsonReq("POST", {
+        items: [{ variantId: limitedVarId, quantity: 1 }],
+        shippingAddress: address,
+        guestEmail: "conc-refund@purecap.test",
+        couponCode: "RACE500",
+        idempotencyKey: "idem-conc-refund-order",
+      }));
+      assert.equal(concCheckoutRes.status, 201);
+      const concOrder = (await concCheckoutRes.json()).data;
+      const concSig = createHmac("sha256", rzpKeySecret)
+        .update(`${concOrder.razorpayOrderId}|pay_conc_1`)
+        .digest("hex");
+      const concVerify = await payFetch("/checkout/verify", jsonReq("POST", {
+        orderId: concOrder.orderId,
+        razorpayOrderId: concOrder.razorpayOrderId,
+        razorpayPaymentId: "pay_conc_1",
+        razorpaySignature: concSig,
+      }));
+      assert.equal(concVerify.status, 200);
+
+      const refundsBeforeRace = rzpRefundCalls;
+      const [rf1, rf2] = await Promise.all([
+        payFetch(`/admin/orders/${concOrder.orderId}/refunds`, jsonReq("POST", {
+          reason: "Concurrent refund A",
+          idempotencyKey: "conc-rfnd-a",
+        }, adminHeaders)),
+        payFetch(`/admin/orders/${concOrder.orderId}/refunds`, jsonReq("POST", {
+          reason: "Concurrent refund B",
+          idempotencyKey: "conc-rfnd-b",
+        }, adminHeaders)),
+      ]);
+      assert.deepEqual([rf1.status, rf2.status].sort((a, b) => a - b), [201, 409]);
+      assert.equal(rzpRefundCalls, refundsBeforeRace + 1);
+      const concOrderDoc = await Order.findById(concOrder.orderId).lean();
+      assert.equal(concOrderDoc.paymentStatus, "refunded");
+      assert.equal(concOrderDoc.refundedPaise, concOrder.amountPaise);
     } finally {
       await new Promise((resolve) => payServer.close(resolve));
     }

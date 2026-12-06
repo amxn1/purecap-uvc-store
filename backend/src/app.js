@@ -1,6 +1,7 @@
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express, { Router } from "express";
+import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 import { z } from "zod";
 import { accountRouter, customerAuth, permit, requireRole, staffAuth } from "./auth.js";
@@ -10,10 +11,14 @@ import { catalogHandlers } from "./catalog.js";
 import { getConfig } from "./config.js";
 import { customerCommerce } from "./customer.js";
 import { ensureDbConnection } from "./db.js";
-import { ApiError, handleError, objectId, requestId, requestLogger, send, slug } from "./http.js";
+import { ApiError, handleError, objectId, rateLimitHandler, requestId, requestLogger, send, slug } from "./http.js";
 import { orderHandlers } from "./orders.js";
 import { optionalCustomer, paymentHandlers } from "./payments.js";
 import { publicExtrasHandlers } from "./public-extras.js";
+
+function makeLimiter(limit, windowMs = 15 * 60 * 1000) {
+  return rateLimit({ windowMs, limit, standardHeaders: "draft-7", legacyHeaders: false, handler: rateLimitHandler });
+}
 
 function validatePathParams(req, _res, next) {
   for (const [name, value] of Object.entries(req.params)) {
@@ -122,18 +127,22 @@ export function createApp(config = getConfig()) {
     uptimeSeconds: Math.floor(process.uptime()),
     catalogMode: config.mongoUri ? "mongodb" : config.allowDemoCatalog ? "demo" : "unavailable"
   }));
+  const quoteLimiter = makeLimiter(120);
+  const checkoutLimiter = makeLimiter(40);
+  const trackingLimiter = makeLimiter(30);
+  const newsletterLimiter = makeLimiter(20);
   router.get("/products", catalog.products);
   router.get("/products/:slug", catalog.product);
   router.get("/products/:slug/reviews", catalog.reviews);
   router.get("/content/home", catalog.home);
-  router.post("/checkout/quote", catalog.quote);
-  router.post("/checkout/session", maybeCustomer, payments.createSession);
-  router.post("/checkout/verify", payments.verifyPayment);
+  router.post("/checkout/quote", quoteLimiter, catalog.quote);
+  router.post("/checkout/session", checkoutLimiter, maybeCustomer, payments.createSession);
+  router.post("/checkout/verify", checkoutLimiter, payments.verifyPayment);
   router.post("/webhooks/payments/:provider", payments.webhook);
-  router.post("/orders/track/request", extras.requestTracking);
-  router.get("/orders/track/:token", extras.trackByToken);
-  router.post("/newsletter/subscribe", extras.subscribe);
-  router.post("/newsletter/unsubscribe", extras.unsubscribe);
+  router.post("/orders/track/request", trackingLimiter, extras.requestTracking);
+  router.get("/orders/track/:token", trackingLimiter, extras.trackByToken);
+  router.post("/newsletter/subscribe", newsletterLimiter, extras.subscribe);
+  router.post("/newsletter/unsubscribe", newsletterLimiter, extras.unsubscribe);
   router.use("/auth", customerAuth(config));
   router.use("/account", accountRouter(config));
   router.get("/orders", customer, orders.customerOrders);

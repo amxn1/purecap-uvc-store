@@ -229,4 +229,20 @@ test("CSV escaping neutralizes formulas and new models/handlers enforce boundari
     await dispatchAbandonedCartReminders(getConfig()),
     { processed: 0, sent: 0, skipped: 0 },
   );
+
+  // Public write routes enforce rate limits (newsletter subscribe allows 20 requests/15m)
+  for (let i = 0; i < 20; i += 1) {
+    const res = await request("/newsletter/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    assert.notEqual(res.status, 429);
+  }
+  const rateLimited = await request("/newsletter/subscribe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(rateLimited.status, 429);
 });

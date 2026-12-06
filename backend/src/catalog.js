@@ -49,6 +49,17 @@ const quoteSchema = z.object({
 }).strict();
 
 const hexColor = z.string().trim().regex(/^#[0-9a-fA-F]{6}$/);
+const safeImageUrl = z.string().trim().min(1).max(500).refine((value) => {
+  if (/[\s"'()<>\\]/.test(value)) return false;
+  if (value.startsWith("/images/")) return !value.startsWith("//") && !value.includes("..");
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}, "Image URL must be a safe /images/ path or https:// URL.");
+
 const variantCreateSchema = z.object({
   sku: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{2,64}$/).optional(),
   capacityMl: z.coerce.number().int().min(100).max(5000),
@@ -57,7 +68,7 @@ const variantCreateSchema = z.object({
   pricePaise: z.coerce.number().int().min(100).max(100_000_000),
   availableQuantity: z.coerce.number().int().min(0).max(100_000).default(0),
   status: z.enum(["draft", "active", "archived"]).default("active"),
-  imageUrl: z.string().trim().min(1).max(500).optional(),
+  imageUrl: safeImageUrl.optional(),
 }).strict();
 
 const variantPatchSchema = z.object({
@@ -68,7 +79,7 @@ const variantPatchSchema = z.object({
   pricePaise: z.coerce.number().int().min(100).max(100_000_000).optional(),
   availableQuantity: z.coerce.number().int().min(0).max(100_000).optional(),
   status: z.enum(["draft", "active", "archived"]).optional(),
-  imageUrl: z.string().trim().min(1).max(500).optional(),
+  imageUrl: safeImageUrl.optional(),
 }).strict();
 
 function databaseMode(config) {
@@ -365,7 +376,7 @@ export function catalogHandlers(config) {
         pricePaise: z.coerce.number().int().min(100).max(100_000_000),
         availableQuantity: z.coerce.number().int().min(0).max(100_000).default(12),
         sku: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{2,64}$/).optional(),
-        imageUrl: z.string().trim().min(1).max(500).default("/images/purecap-hero.webp"),
+        imageUrl: safeImageUrl.default("/images/purecap-hero.webp"),
         approvedClaims: z.array(z.string().trim().min(1).max(500)).max(20).optional(),
       }).strict();
       const input = schema.parse(req.body);
@@ -413,7 +424,7 @@ export function catalogHandlers(config) {
         specs: z.record(z.string().trim().min(1).max(80), z.string().trim().min(1).max(300)).optional(),
         availableQuantity: z.coerce.number().int().min(0).max(100_000).optional(),
         pricePaise: z.coerce.number().int().min(100).max(100_000_000).optional(),
-        imageUrl: z.string().trim().min(1).max(500).optional(),
+        imageUrl: safeImageUrl.optional(),
       }).strict();
       const input = patchSchema.parse(req.body);
       const product = await Product.findById(req.params.id);

@@ -466,6 +466,14 @@ export function adminCrudHandlers(config) {
     async patchStaff(req, res) {
       assertDbReady();
       const input = staffPatch.parse(req.body);
+      if (req.params.id === String(req.user._id)) {
+        if (input.blocked === true) {
+          throw new ApiError(409, "SELF_ACTION_FORBIDDEN", "You cannot block your own super admin account.");
+        }
+        if (input.role && input.role !== "super_admin") {
+          throw new ApiError(409, "SELF_ACTION_FORBIDDEN", "You cannot demote your own super admin account.");
+        }
+      }
       const update = {
         ...(input.role ? { role: input.role } : {}),
         ...(input.permissions ? { permissions: input.permissions } : {}),
