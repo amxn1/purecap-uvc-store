@@ -65,16 +65,38 @@ declare global {
   }
 }
 
+let razorpayLoadPromise: Promise<boolean> | null = null;
+
 function loadRazorpayScript(): Promise<boolean> {
   if (typeof window === "undefined") return Promise.resolve(false);
   if (window.Razorpay) return Promise.resolve(true);
-  return new Promise((resolve) => {
+  if (razorpayLoadPromise) return razorpayLoadPromise;
+
+  razorpayLoadPromise = new Promise((resolve) => {
     const script = document.createElement("script");
     script.src = "https://checkout.razorpay.com/v1/checkout.js";
     script.async = true;
-    script.onload = () => resolve(Boolean(window.Razorpay));
-    script.onerror = () => resolve(false);
+    const timeout = window.setTimeout(() => {
+      script.remove();
+      razorpayLoadPromise = null;
+      resolve(false);
+    }, 15000);
+    script.onload = () => {
+      window.clearTimeout(timeout);
+      const loaded = Boolean(window.Razorpay);
+      if (!loaded) razorpayLoadPromise = null;
+      resolve(loaded);
+    };
+    script.onerror = () => {
+      window.clearTimeout(timeout);
+      script.remove();
+      razorpayLoadPromise = null;
+      resolve(false);
+    };
+    document.head.appendChild(script);
   });
+
+  return razorpayLoadPromise;
 }
 
 export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
