@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { z } from "zod";
 import { recordAudit } from "./audit.js";
+import { paymentsEnabled } from "./config.js";
 import { ApiError, objectId, send, slug } from "./http.js";
 import { Coupon, HomepageContent, Inventory, Order, Product, Review, Variant } from "./models/index.js";
 
@@ -317,7 +318,7 @@ export function catalogHandlers(config) {
       const serviceable = Boolean(input.pinCode && config.pinPrefixes.some((prefix) => input.pinCode.startsWith(prefix)));
       const shippingPaise = serviceable && items.length ? config.shippingFeePaise : 0;
       return send(res, { items, subtotalPaise, discountPaise, shippingPaise, totalPaise: subtotalPaise - discountPaise + shippingPaise,
-        currency: "INR", serviceable, shippingPending: !input.pinCode, paymentsEnabled: false });
+        currency: "INR", serviceable, shippingPending: !input.pinCode, paymentsEnabled: paymentsEnabled(config) });
     },
 
     async adminList(_req, res) {

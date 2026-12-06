@@ -12,6 +12,7 @@ export type CartLine = {
 
 type Store = {
   cart: CartLine[]; cartReady: boolean; updateQuantity: (line: CartLine, quantity: number) => void;
+  clearCart: () => void;
   cartIssue: string; customer: Session | null; staff: Session | null; restoring: boolean;
   setSession: (kind: "customer" | "staff", session: Session | null) => void;
 };
@@ -145,7 +146,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
   }
 
-  return <StoreContext.Provider value={{ cart, cartReady: cartReady && accountSyncReady && !restoring, updateQuantity, cartIssue, customer, staff, restoring, setSession }}>{children}</StoreContext.Provider>;
+  function clearCart() {
+    setCart([]);
+    setCartIssue("");
+    try { localStorage.removeItem(guestKey); } catch {}
+    if (!customer) return;
+    const turn = ++revision.current;
+    writes.current = writes.current.then(async () => {
+      if (activeCustomer.current !== customer.user.id) return;
+      try {
+        await api<ServerCart>("/cart", {
+          method: "PUT", token: customer.accessToken,
+          body: JSON.stringify({ items: [] }),
+        });
+        if (turn === revision.current && activeCustomer.current === customer.user.id) setCart([]);
+      } catch {
+        // Cart is cleared server-side during payment reconciliation as well.
+      }
+    });
+  }
+
+  return <StoreContext.Provider value={{ cart, cartReady: cartReady && accountSyncReady && !restoring, updateQuantity, clearCart, cartIssue, customer, staff, restoring, setSession }}>{children}</StoreContext.Provider>;
 }
 
 export function useStore() {

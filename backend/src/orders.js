@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import { recordAudit } from "./audit.js";
 import { ApiError, send } from "./http.js";
-import { Inventory, Order, Shipment } from "./models/index.js";
+import { Inventory, Order, PaymentAttempt, Refund, Shipment } from "./models/index.js";
 import { dispatchOrderNotification } from "./notifications.js";
 
 const pagination = {
@@ -58,13 +58,34 @@ function shipmentView(shipment) {
  * @param {{ shipments?: Record<string, any>[]; staff?: boolean }} [options]
  */
 function orderView(order, options = {}) {
-  const { shipments, staff = false } = options;
-  const { _id, reference, items, currency, subtotalPaise, shippingPaise, discountPaise, totalPaise,
+  const { shipments, paymentAttempts, refunds, staff = false } = options;
+  const { _id, reference, items, currency, subtotalPaise, shippingPaise, discountPaise, totalPaise, refundedPaise = 0,
     paymentStatus, fulfillmentStatus, createdAt, isDevelopmentFixture, shippingAddress, guestEmail, statusHistory } = order;
   return {
-    id: String(_id), reference, items, currency, subtotalPaise, shippingPaise, discountPaise, totalPaise,
+    id: String(_id), reference, items, currency, subtotalPaise, shippingPaise, discountPaise, totalPaise, refundedPaise,
     paymentStatus, fulfillmentStatus, createdAt, isDevelopmentFixture,
     ...(staff ? { shippingAddress, guestEmail } : {}),
+    ...(staff && paymentAttempts ? {
+      paymentAttempts: paymentAttempts.map((a) => ({
+        id: String(a._id),
+        provider: a.provider,
+        providerOrderId: a.providerOrderId,
+        providerPaymentId: a.providerPaymentId,
+        amountPaise: a.amountPaise,
+        status: a.status,
+        capturedAt: a.capturedAt,
+      })),
+    } : {}),
+    ...(staff && refunds ? {
+      refunds: refunds.map((r) => ({
+        id: String(r._id),
+        providerRefundId: r.providerRefundId,
+        amountPaise: r.amountPaise,
+        status: r.status,
+        reason: r.reason,
+        createdAt: r.createdAt,
+      })),
+    } : {}),
     ...(shipments ? { shipments: shipments.map(shipmentView),
       timeline: (statusHistory || []).map(({ status, at }) => ({ status, at })) } : {})
   };
@@ -91,8 +112,12 @@ async function orderDetails(filter, staff, res) {
   assertDbReady();
   const order = await Order.findOne(filter).lean();
   if (!order) throw orderMissing();
-  const shipments = await Shipment.find({ orderId: order._id }).sort({ createdAt: -1, _id: 1 }).lean();
-  return send(res, orderView(order, { shipments, staff }));
+  const [shipments, paymentAttempts, refunds] = await Promise.all([
+    Shipment.find({ orderId: order._id }).sort({ createdAt: -1, _id: 1 }).lean(),
+    staff ? PaymentAttempt.find({ orderId: order._id }).sort({ createdAt: -1 }).lean() : Promise.resolve(undefined),
+    staff ? Refund.find({ orderId: order._id }).sort({ createdAt: -1 }).lean() : Promise.resolve(undefined),
+  ]);
+  return send(res, orderView(order, { shipments, paymentAttempts, refunds, staff }));
 }
 
 export function orderHandlers(config) {
@@ -151,6 +176,16 @@ export function orderHandlers(config) {
         }
         const at = new Date();
         const actorId = req.user._id;
+        for (const alloc of allocations) {
+          await Inventory.updateOne(
+            { _id: alloc.inventoryId, reserved: { $gte: alloc.quantity }, onHand: { $gte: alloc.quantity } },
+            {
+              $inc: { onHand: -alloc.quantity, reserved: -alloc.quantity },
+              $push: { movements: { actorId, orderId: order._id, kind: "ship", quantity: -alloc.quantity, reason: "Order shipped" } },
+            },
+            { session },
+          );
+        }
         const event = { status: "shipped", at, note, actorId };
         order.fulfillmentStatus = "shipped";
         order.statusHistory.push(event);

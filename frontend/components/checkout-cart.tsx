@@ -1,61 +1,300 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, LockKeyhole, Minus, Plus, ShoppingBag } from "lucide-react";
-import { useState, type FormEvent } from "react";
-import { errorMessage, post } from "@/lib/api";
+import { ArrowRight, CheckCircle2, LockKeyhole, Minus, Plus, ShieldCheck, ShoppingBag } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { api, errorMessage, post } from "@/lib/api";
 import { money } from "@/lib/catalog";
 import { ProductVisual } from "./product-visual";
 import { useStore } from "./store-state";
 
-type Quote = { subtotalPaise: number; shippingPaise: number; totalPaise: number; discountPaise?: number; currency: string; serviceable: boolean; paymentsEnabled: boolean };
+type Quote = {
+  subtotalPaise: number;
+  shippingPaise: number;
+  totalPaise: number;
+  discountPaise?: number;
+  currency: string;
+  serviceable: boolean;
+  paymentsEnabled: boolean;
+};
+
+type SavedAddress = {
+  id: string;
+  name: string;
+  phone: string;
+  line1: string;
+  line2?: string;
+  city: string;
+  state: string;
+  pincode: string;
+};
+
+type CheckoutSessionResponse = {
+  orderId: string;
+  reference: string;
+  keyId: string;
+  razorpayOrderId: string;
+  amountPaise: number;
+  currency: string;
+  expiresAt: string;
+  prefill: { name: string; email: string; contact: string };
+};
+
+type VerifiedOrder = {
+  orderId: string;
+  reference: string;
+  paymentStatus: string;
+  fulfillmentStatus: string;
+  trackingToken?: string;
+};
+
+type RazorpaySuccess = {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+};
+
+type RazorpayInstance = {
+  open: () => void;
+  on: (event: string, cb: (payload: { error?: { description?: string } }) => void) => void;
+};
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => RazorpayInstance;
+  }
+}
+
+function loadRazorpayScript(): Promise<boolean> {
+  if (typeof window === "undefined") return Promise.resolve(false);
+  if (window.Razorpay) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.async = true;
+    script.onload = () => resolve(Boolean(window.Razorpay));
+    script.onerror = () => resolve(false);
+  });
+}
 
 export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
-  const { cart, cartReady, updateQuantity, cartIssue } = useStore();
+  const { cart, cartReady, updateQuantity, clearCart, cartIssue, customer } = useStore();
   const [quote, setQuote] = useState<Quote | null>(null);
+  const [pinCode, setPinCode] = useState("");
+  const [couponCode, setCouponCode] = useState("");
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
+  const [selectedAddress, setSelectedAddress] = useState<SavedAddress | null>(null);
   const [message, setMessage] = useState("");
+  const [payMessage, setPayMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [paying, setPaying] = useState(false);
+  const [confirmed, setConfirmed] = useState<VerifiedOrder | null>(null);
+  const idempotencyRef = useRef<string>("");
+
   const subtotal = cart.reduce((sum, item) => sum + item.quantity * item.pricePaise, 0);
   const currency = cart[0]?.currency ?? "INR";
+  const isDemoOnly = cart.length > 0 && cart.every((line) => line.isDemo);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    idempotencyRef.current = typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `pc-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }, [cart.length, subtotal, pinCode, couponCode]);
+
+  useEffect(() => {
+    if (!checkout || !customer) {
+      setSavedAddresses([]);
+      return;
+    }
+    let cancelled = false;
+    api<SavedAddress[]>("/account/addresses", { token: customer.accessToken, cache: "no-store" })
+      .then(({ data }) => {
+        if (cancelled) return;
+        setSavedAddresses(data);
+        if (data[0]) setSelectedAddress(data[0]);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [checkout, customer]);
+
+  async function submitQuote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const nextPin = String(form.get("pinCode") || "").trim();
+    const nextCoupon = String(form.get("couponCode") || "").trim();
+    setPinCode(nextPin);
+    setCouponCode(nextCoupon);
     setBusy(true);
     setQuote(null);
     setMessage("");
+    setPayMessage("");
     try {
       const { data } = await post<Quote>("/checkout/quote", {
         items: cart.map(({ variantId, quantity }) => ({ variantId, quantity })),
-        pinCode: form.get("pinCode"),
-        couponCode: String(form.get("couponCode") || "").trim() || undefined,
+        pinCode: nextPin,
+        couponCode: nextCoupon || undefined,
       });
       setQuote(data);
       if (!data.serviceable) setMessage("Delivery is unavailable for this PIN code.");
     } catch (error) {
-      setMessage(cart.every((line) => line.isDemo) ? "Live quotes are unavailable for this product preview. Your cart still shows the illustrative subtotal." : errorMessage(error));
+      setMessage(isDemoOnly ? "Live quotes are unavailable for this product preview. Your cart still shows the illustrative subtotal." : errorMessage(error));
     } finally { setBusy(false); }
   }
 
+  async function placeOrder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!quote?.serviceable || !quote.paymentsEnabled || isDemoOnly) return;
+
+    const form = new FormData(event.currentTarget);
+    const shippingAddress = {
+      name: String(form.get("name") || "").trim(),
+      phone: String(form.get("phone") || "").trim(),
+      line1: String(form.get("line1") || "").trim(),
+      ...(String(form.get("line2") || "").trim() ? { line2: String(form.get("line2") || "").trim() } : {}),
+      city: String(form.get("city") || "").trim(),
+      state: String(form.get("state") || "").trim(),
+      pincode: String(form.get("pincode") || pinCode).trim(),
+    };
+    const guestEmail = customer ? undefined : String(form.get("guestEmail") || "").trim();
+
+    setPaying(true);
+    setPayMessage("");
+    try {
+      const scriptLoaded = await loadRazorpayScript();
+      if (!scriptLoaded || !window.Razorpay) {
+        throw new Error("Could not load Razorpay checkout. Check your connection and try again.");
+      }
+
+      const { data: session } = await post<CheckoutSessionResponse>("/checkout/session", {
+        items: cart.map(({ variantId, quantity }) => ({ variantId, quantity })),
+        shippingAddress,
+        ...(guestEmail ? { guestEmail } : {}),
+        ...(couponCode ? { couponCode } : {}),
+        idempotencyKey: idempotencyRef.current || `pc-${Date.now()}`,
+      }, customer?.accessToken);
+
+      const rzp = new window.Razorpay({
+        key: session.keyId,
+        amount: session.amountPaise,
+        currency: session.currency,
+        name: "PureCap",
+        description: `Order ${session.reference}`,
+        order_id: session.razorpayOrderId,
+        prefill: session.prefill,
+        theme: { color: "#1f3c2f" },
+        modal: {
+          ondismiss: () => {
+            setPaying(false);
+            setPayMessage("Payment window closed before completion. Your stock reservation will auto-expire if unpaid.");
+          },
+        },
+        handler: async (rzpResponse: RazorpaySuccess) => {
+          try {
+            const { data: verified } = await post<VerifiedOrder>("/checkout/verify", {
+              orderId: session.orderId,
+              razorpayOrderId: rzpResponse.razorpay_order_id,
+              razorpayPaymentId: rzpResponse.razorpay_payment_id,
+              razorpaySignature: rzpResponse.razorpay_signature,
+            });
+            clearCart();
+            setConfirmed(verified);
+            setPayMessage("");
+          } catch (verifyErr) {
+            setPayMessage(errorMessage(verifyErr));
+          } finally {
+            setPaying(false);
+          }
+        },
+      });
+
+      rzp.on("payment.failed", (failed) => {
+        setPaying(false);
+        setPayMessage(failed?.error?.description || "Payment failed. You can retry with another payment method.");
+      });
+      rzp.open();
+    } catch (error) {
+      setPayMessage(errorMessage(error));
+      setPaying(false);
+    }
+  }
+
+  if (checkout && confirmed) {
+    return (
+      <section className="small-container page-section">
+        <div className="panel form-panel">
+          <span className="workspace-icon" aria-hidden="true"><CheckCircle2 size={26} /></span>
+          <p className="eyebrow" style={{ marginTop: "12px" }}>ORDER CONFIRMED</p>
+          <h1>Thank you for your order</h1>
+          <p>
+            Order reference <strong>{confirmed.reference}</strong> has been paid and confirmed.
+          </p>
+          <div className="button-row" style={{ marginTop: "20px" }}>
+            {customer ? (
+              <Link className="button" href={`/account/orders/${confirmed.orderId}`}>
+                View order details <ArrowRight size={16} aria-hidden="true" />
+              </Link>
+            ) : confirmed.trackingToken ? (
+              <Link className="button" href={`/track/${encodeURIComponent(confirmed.trackingToken)}`}>
+                Track your order <ArrowRight size={16} aria-hidden="true" />
+              </Link>
+            ) : (
+              <Link className="button" href="/track">
+                Track your order <ArrowRight size={16} aria-hidden="true" />
+              </Link>
+            )}
+            <Link className="text-link" href="/shop">Continue shopping</Link>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const canPay = Boolean(quote?.serviceable && quote.paymentsEnabled && !isDemoOnly);
+
   return <section className="container page-section">
-    <div className="page-intro"><p className="eyebrow">PURECAP STORE</p><h1>{checkout ? "Checkout" : "Your cart"}</h1><p>{checkout ? "Review estimated delivery and the order total." : "Review the items you’ve added."}</p></div>
+    <div className="page-intro"><p className="eyebrow">PURECAP STORE</p><h1>{checkout ? "Checkout" : "Your cart"}</h1><p>{checkout ? "Check delivery availability, confirm your address, and pay securely via Razorpay." : "Review the items you’ve added."}</p></div>
     {!cartReady ? <p role="status">Loading cart…</p> : cart.length === 0 ? <div className="empty"><ShoppingBag size={28} /><h2>Your cart is empty</h2><Link className="button" href="/shop">Browse the collection <ArrowRight size={16} /></Link></div> :
       <div className="two-columns">
-        {checkout ? <section className="panel"><h2>Delivery quote</h2><p>Enter a PIN code to check serviceability. Your full address is collected when ordering opens.</p>
-          <form className="stack-form" onSubmit={submit} onChange={() => { setQuote(null); setMessage(""); }}>
-            <label>Delivery PIN code<input name="pinCode" inputMode="numeric" autoComplete="postal-code" pattern="[1-9][0-9]{5}" maxLength={6} placeholder="Six digits" required /></label>
+        {checkout ? <section className="panel"><h2>1. Delivery quote</h2><p>Enter your six-digit PIN code to verify serviceability and calculate shipping.</p>
+          <form className="stack-form" onSubmit={submitQuote} onChange={() => { setQuote(null); setMessage(""); setPayMessage(""); }}>
+            <label>Delivery PIN code<input name="pinCode" inputMode="numeric" autoComplete="postal-code" pattern="[1-9][0-9]{5}" maxLength={6} defaultValue={selectedAddress?.pincode ?? ""} placeholder="Six digits (e.g. 560001)" required /></label>
             <label>Coupon code <input name="couponCode" autoComplete="off" maxLength={32} placeholder="Optional" /></label>
-            <button className="button" disabled={busy}>{busy ? "Checking…" : "Check delivery and total"}</button>
+            <button className="button secondary" disabled={busy}>{busy ? "Checking…" : "Check delivery and total"}</button>
             <p role="status" className="form-status">{message}</p>
           </form>
-          {quote?.serviceable && <p className="notice">Standard delivery is available for this PIN code.</p>}
-          <fieldset disabled className="address-preview">
-            <legend>Shipping address preview</legend>
-            <label>Recipient<input autoComplete="shipping name" /></label>
-            <label>Street address<input autoComplete="shipping address-line1" /></label>
-            <label>City<input autoComplete="shipping address-level2" /></label>
-            <label>State<input autoComplete="shipping address-level1" /></label>
-          </fieldset>
+          {quote?.serviceable && <p className="notice">Standard delivery is available for PIN {pinCode}.</p>}
+
+          <hr className="separator" />
+          <h2>2. Shipping details &amp; payment</h2>
+          {savedAddresses.length > 0 && (
+            <label style={{ display: "grid", gap: "6px", marginBottom: "12px", fontWeight: 600, fontSize: "13px" }}>
+              Use saved address
+              <select
+                value={selectedAddress?.id ?? ""}
+                onChange={(e) => setSelectedAddress(savedAddresses.find((a) => a.id === e.target.value) ?? null)}
+              >
+                {savedAddresses.map((addr) => (
+                  <option key={addr.id} value={addr.id}>
+                    {addr.name} · {addr.line1}, {addr.city} {addr.pincode}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <form id="checkout-pay-form" key={selectedAddress?.id ?? "guest"} className="stack-form" onSubmit={placeOrder}>
+            {!customer && (
+              <label>Email for order updates<input name="guestEmail" type="email" autoComplete="email" required disabled={!canPay} /></label>
+            )}
+            <label>Recipient name<input name="name" defaultValue={selectedAddress?.name ?? customer?.user.name ?? ""} autoComplete="shipping name" maxLength={100} required disabled={!canPay} /></label>
+            <label>Mobile phone<input name="phone" type="tel" defaultValue={selectedAddress?.phone ?? ""} autoComplete="shipping tel" minLength={6} maxLength={20} required disabled={!canPay} /></label>
+            <label>Street address<input name="line1" defaultValue={selectedAddress?.line1 ?? ""} autoComplete="shipping address-line1" maxLength={200} required disabled={!canPay} /></label>
+            <label>Apartment / landmark (optional)<input name="line2" defaultValue={selectedAddress?.line2 ?? ""} autoComplete="shipping address-line2" maxLength={200} disabled={!canPay} /></label>
+            <div className="address-preview" style={{ marginBlock: 0 }}>
+              <label>City<input name="city" defaultValue={selectedAddress?.city ?? ""} autoComplete="shipping address-level2" maxLength={100} required disabled={!canPay} /></label>
+              <label>State<input name="state" defaultValue={selectedAddress?.state ?? ""} autoComplete="shipping address-level1" maxLength={100} required disabled={!canPay} /></label>
+            </div>
+            <input type="hidden" name="pincode" value={pinCode || selectedAddress?.pincode || ""} />
+          </form>
           <Link href="/cart" className="text-link">Back to cart</Link>
         </section> : <section className="panel cart-items" aria-label="Cart items">{cart.map((item) => <article className="cart-row" key={item.variantId}>
           <ProductVisual color={item.colorCode} studioBottle={true} />
@@ -70,9 +309,36 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
             <div><dt>Subtotal</dt><dd>{money(quote?.subtotalPaise ?? subtotal, currency)}</dd></div>
             {typeof quote?.discountPaise === "number" && quote.discountPaise > 0 && <div><dt>Discount</dt><dd>−{money(quote.discountPaise, currency)}</dd></div>}
             <div><dt>Shipping</dt><dd>{quote?.serviceable ? money(quote.shippingPaise, currency) : "Calculated at checkout"}</dd></div>
-            {quote?.serviceable && <div><dt>Order total</dt><dd>{money(quote.totalPaise, currency)}</dd></div>}
+            {quote?.serviceable && <div><dt>Order total</dt><dd><strong>{money(quote.totalPaise, currency)}</strong></dd></div>}
           </dl>
-          <div className="stack-form">{checkout ? <><p className="notice"><LockKeyhole size={17} /> Payments and order placement are unavailable in this preview.</p><button className="button" disabled>Place order</button></> : <Link href="/checkout" className="button">Review checkout <ArrowRight size={16} /></Link>}</div>
+          <div className="stack-form">
+            {checkout ? (
+              isDemoOnly ? (
+                <>
+                  <p className="notice"><LockKeyhole size={17} /> Preview catalog items cannot be purchased. Seed or select live store products.</p>
+                  <button className="button" disabled>Pay &amp; place order</button>
+                </>
+              ) : quote && !quote.paymentsEnabled ? (
+                <>
+                  <p className="notice"><LockKeyhole size={17} /> Online payments are unavailable on this server.</p>
+                  <button className="button" disabled>Pay &amp; place order</button>
+                </>
+              ) : (
+                <>
+                  <p className="notice">
+                    <ShieldCheck size={17} />
+                    {canPay ? "Secured by Razorpay (UPI, Cards, Netbanking)." : "Check your delivery PIN code first to unlock payment."}
+                  </p>
+                  <button className="button" type="submit" form="checkout-pay-form" disabled={!canPay || paying}>
+                    {paying ? "Opening Razorpay…" : quote?.serviceable ? `Pay ${money(quote.totalPaise, currency)}` : "Pay & place order"}
+                  </button>
+                  {payMessage && <p role="status" className="form-status">{payMessage}</p>}
+                </>
+              )
+            ) : (
+              <Link href="/checkout" className="button">Review checkout <ArrowRight size={16} /></Link>
+            )}
+          </div>
         </aside>
       </div>}
   </section>;

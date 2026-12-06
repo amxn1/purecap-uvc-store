@@ -55,7 +55,13 @@ export function analyticsHandlers(config) {
                   _id: { $dateToString: { date: "$paidAt", format: "%Y-%m-%d", timezone: "UTC" } },
                   revenuePaise: { $sum: "$totalPaise" },
                   refundedPaise: {
-                    $sum: { $cond: [{ $eq: ["$paymentStatus", "refunded"] }, "$totalPaise", 0] },
+                    $sum: {
+                      $cond: [
+                        { $gt: ["$refundedPaise", 0] },
+                        "$refundedPaise",
+                        { $cond: [{ $eq: ["$paymentStatus", "refunded"] }, "$totalPaise", 0] },
+                      ],
+                    },
                   },
                   orders: { $sum: 1 },
                 },

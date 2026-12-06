@@ -6,10 +6,12 @@ export type Shipment = {
 };
 
 export type Order = {
-  id: string; reference: string; createdAt: string; totalPaise: number; currency: string;
+  id: string; reference: string; createdAt: string; totalPaise: number; refundedPaise?: number; currency: string;
   fulfillmentStatus: string; paymentStatus: string; isDevelopmentFixture?: boolean;
   items?: { variantId: string; title: string; quantity: number; totalPaise: number }[];
   shipments?: Shipment[]; timeline?: { status: string; at: string }[];
+  paymentAttempts?: { id: string; provider: string; providerOrderId?: string; providerPaymentId?: string; amountPaise: number; status: string; capturedAt?: string }[];
+  refunds?: { id: string; providerRefundId?: string; amountPaise: number; status: string; reason?: string; createdAt: string }[];
 };
 
 export const labelStatus = (value: string) => value.replaceAll("_", " ");

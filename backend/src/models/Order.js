@@ -43,6 +43,7 @@ const orderSchema = new Schema({
   shippingPaise: integer(0, { default: 0 }),
   taxPaise: integer(0, { default: 0 }),
   totalPaise: integer(0, { required: true }),
+  refundedPaise: integer(0, { default: 0 }),
   paymentStatus: { type: String, enum: ['unpaid', 'pending', 'paid', 'failed', 'partially_refunded', 'refunded'], default: 'unpaid', required: true },
   fulfillmentStatus: { type: String, enum: ['pending', 'processing', 'shipped', 'delivered', 'cancelled', 'on_hold'], default: 'pending', required: true },
   statusHistory: [statusEventSchema],

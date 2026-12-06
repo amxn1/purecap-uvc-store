@@ -10,8 +10,9 @@ import { catalogHandlers } from "./catalog.js";
 import { getConfig } from "./config.js";
 import { customerCommerce } from "./customer.js";
 import { ensureDbConnection } from "./db.js";
-import { ApiError, handleError, objectId, paymentsDisabled, requestId, requestLogger, send, slug } from "./http.js";
+import { ApiError, handleError, objectId, requestId, requestLogger, send, slug } from "./http.js";
 import { orderHandlers } from "./orders.js";
+import { optionalCustomer, paymentHandlers } from "./payments.js";
 import { publicExtrasHandlers } from "./public-extras.js";
 
 function validatePathParams(req, _res, next) {
@@ -27,6 +28,7 @@ function adminRouter(config) {
   const catalog = catalogHandlers(config);
   const crud = adminCrudHandlers(config);
   const orders = orderHandlers(config);
+  const payments = paymentHandlers(config);
   const analytics = analyticsHandlers(config);
   const requireSuperAdmin = (req, _res, next) => {
     if (req.user.role !== "super_admin") {
@@ -46,7 +48,7 @@ function adminRouter(config) {
   router.patch("/orders/:id/status", permit("orders:write"), validatePathParams, orders.processing);
   router.post("/orders/:id/shipments", permit("shipments:write"), validatePathParams, orders.ship);
   router.patch("/shipments/:id", permit("shipments:write"), validatePathParams, orders.deliver);
-  router.post("/orders/:id/refunds", permit("refunds:write"), validatePathParams, paymentsDisabled);
+  router.post("/orders/:id/refunds", permit("refunds:write"), validatePathParams, payments.refundOrder);
   router.get("/products", permit("catalog:read"), catalog.adminList);
   router.get("/products/:id", permit("catalog:read"), validatePathParams, catalog.adminGet);
   router.post("/products", permit("catalog:write"), catalog.adminCreate);
@@ -92,7 +94,10 @@ export function createApp(config = getConfig()) {
   app.use(requestId, requestLogger, helmet(), cors({
     origin: config.frontendOrigin,
     credentials: true
-  }), express.json({ limit: "64kb" }), cookieParser());
+  }), express.json({
+    limit: "64kb",
+    verify: (req, _res, buf) => { req.rawBody = buf; }
+  }), cookieParser());
 
   const router = Router();
   router.use(async (req, _res, next) => {
@@ -108,7 +113,9 @@ export function createApp(config = getConfig()) {
   const catalog = catalogHandlers(config);
   const extras = publicExtrasHandlers(config);
   const orders = orderHandlers(config);
+  const payments = paymentHandlers(config);
   const customer = requireRole(config, "customer");
+  const maybeCustomer = optionalCustomer(config);
   router.get("/health", (_req, res) => send(res, { status: "ok" }));
   router.get("/health/ready", (_req, res) => send(res, {
     status: "ok",
@@ -120,8 +127,9 @@ export function createApp(config = getConfig()) {
   router.get("/products/:slug/reviews", catalog.reviews);
   router.get("/content/home", catalog.home);
   router.post("/checkout/quote", catalog.quote);
-  router.post("/checkout/session", paymentsDisabled);
-  router.post("/webhooks/payments/:provider", paymentsDisabled);
+  router.post("/checkout/session", maybeCustomer, payments.createSession);
+  router.post("/checkout/verify", payments.verifyPayment);
+  router.post("/webhooks/payments/:provider", payments.webhook);
   router.post("/orders/track/request", extras.requestTracking);
   router.get("/orders/track/:token", extras.trackByToken);
   router.post("/newsletter/subscribe", extras.subscribe);

@@ -10,11 +10,13 @@ export function getConfig(env = process.env) {
     .map((prefix) => prefix.trim()).filter(Boolean);
   const port = integer(env.PORT, 5000);
   const trustProxyHops = integer(env.TRUST_PROXY_HOPS, env.VERCEL ? 1 : 0);
+  const reservationTtlMinutes = integer(env.RESERVATION_TTL_MINUTES, 15);
   if (!Number.isSafeInteger(shippingFeePaise) || shippingFeePaise < 0 ||
       pinPrefixes.some((prefix) => !/^\d{1,6}$/.test(prefix)) ||
       !Number.isInteger(port) || port < 1 || port > 65535 ||
-      !Number.isInteger(trustProxyHops) || trustProxyHops < 0) {
-    throw new Error("Invalid port, proxy hops, shipping fee or PIN-code prefixes.");
+      !Number.isInteger(trustProxyHops) || trustProxyHops < 0 ||
+      !Number.isInteger(reservationTtlMinutes) || reservationTtlMinutes < 1 || reservationTtlMinutes > 120) {
+    throw new Error("Invalid port, proxy hops, reservation TTL, shipping fee or PIN-code prefixes.");
   }
   return {
     production,
@@ -34,8 +36,16 @@ export function getConfig(env = process.env) {
     cloudinaryApiKey: env.CLOUDINARY_API_KEY || "",
     cloudinaryApiSecret: env.CLOUDINARY_API_SECRET || "",
     pinPrefixes,
-    shippingFeePaise
+    shippingFeePaise,
+    razorpayKeyId: env.RAZORPAY_KEY_ID || "",
+    razorpayKeySecret: env.RAZORPAY_KEY_SECRET || "",
+    razorpayWebhookSecret: env.RAZORPAY_WEBHOOK_SECRET || "",
+    reservationTtlMinutes,
   };
+}
+
+export function paymentsEnabled(config) {
+  return Boolean(config.razorpayKeyId && config.razorpayKeySecret);
 }
 
 export function authConfigured(config) {

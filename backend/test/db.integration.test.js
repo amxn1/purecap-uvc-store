@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { once } from "node:events";
 import test from "node:test";
 import bcrypt from "bcryptjs";
@@ -6,8 +7,9 @@ import { MongoMemoryReplSet } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import { createApp } from "../src/app.js";
 import { getConfig } from "../src/config.js";
-import { NewsletterSubscriber, NotificationJob, Order, User } from "../src/models/index.js";
+import { Inventory, NewsletterSubscriber, NotificationJob, Order, PaymentAttempt, Reservation, User } from "../src/models/index.js";
 import { dispatchAbandonedCartReminders } from "../src/notifications.js";
+import { releaseExpiredReservations } from "../src/payments.js";
 
 const TEST_ENV_BASE = {
   JWT_ACCESS_SECRET: "11111111111111111111111111111111",
@@ -397,5 +399,240 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
     assert.equal(await NewsletterSubscriber.countDocuments({ email: "buyer@purecap.test", status: "subscribed" }), 1);
     const abSummary = await dispatchAbandonedCartReminders(config, { olderThanHours: 0 });
     assert.equal(abSummary.sent, 0);
+  });
+
+  await t.test("Razorpay checkout, last-unit contention, expired reservations, webhooks, and idempotent refunds", async () => {
+    const rzpKeyId = "rzp_test_mock_key";
+    const rzpKeySecret = "mock_razorpay_secret_key_12345";
+    const rzpWebhookSecret = "mock_webhook_secret_12345";
+    let rzpOrderSeq = 0;
+    let rzpRefundCalls = 0;
+    const mockOrders = new Map();
+
+    const rzpConfig = {
+      ...getConfig({
+        ...TEST_ENV_BASE,
+        MONGODB_URI: mongoUri,
+        RAZORPAY_KEY_ID: rzpKeyId,
+        RAZORPAY_KEY_SECRET: rzpKeySecret,
+        RAZORPAY_WEBHOOK_SECRET: rzpWebhookSecret,
+      }),
+      razorpayClient: {
+        async createOrder({ amountPaise, currency, receipt }) {
+          rzpOrderSeq += 1;
+          const id = `order_mock_${rzpOrderSeq}`;
+          mockOrders.set(id, { amount: amountPaise, currency, receipt });
+          return { id, amount: amountPaise, currency, receipt, status: "created" };
+        },
+        async fetchPayment(paymentId) {
+          const orderEntry = [...mockOrders.entries()].at(-1);
+          return {
+            id: paymentId,
+            order_id: orderEntry?.[0],
+            amount: orderEntry?.[1].amount,
+            currency: orderEntry?.[1].currency,
+            status: "captured",
+          };
+        },
+        async createRefund({ paymentId, amountPaise }) {
+          rzpRefundCalls += 1;
+          return { id: `rfnd_mock_${rzpRefundCalls}`, payment_id: paymentId, amount: amountPaise, status: "processed" };
+        },
+      },
+    };
+
+    const payApp = createApp(rzpConfig);
+    const payServer = payApp.listen(0, "127.0.0.1");
+    await once(payServer, "listening");
+    const payUrl = `http://127.0.0.1:${payServer.address().port}/api`;
+    const payFetch = (path, options) => fetch(`${payUrl}${path}`, options);
+
+    try {
+      // Create a 1-unit product to test last-unit concurrency
+      const prodRes = await payFetch("/admin/products", jsonReq("POST", {
+        title: "PureCap Limited",
+        slug: "purecap-limited",
+        pricePaise: 299900,
+        capacityMl: 500,
+        color: "Forest",
+        colorCode: "#2d4c37",
+        availableQuantity: 1,
+      }, adminHeaders));
+      assert.equal(prodRes.status, 201);
+      const limitedVarId = (await prodRes.json()).data.variants[0].id;
+
+      // Quote reports paymentsEnabled: true
+      const quoteRes = await payFetch("/checkout/quote", jsonReq("POST", {
+        items: [{ variantId: limitedVarId, quantity: 1 }],
+        pinCode: "560001",
+      }));
+      assert.equal((await quoteRes.json()).data.paymentsEnabled, true);
+
+      const address = {
+        name: "Guest Buyer",
+        phone: "9876543210",
+        line1: "42 Indiranagar",
+        city: "Bengaluru",
+        state: "Karnataka",
+        pincode: "560001",
+      };
+
+      // Concurrent last-unit checkout contention: exactly 1 succeeds, 1 gets 409
+      const [c1, c2] = await Promise.all([
+        payFetch("/checkout/session", jsonReq("POST", {
+          items: [{ variantId: limitedVarId, quantity: 1 }],
+          shippingAddress: address,
+          guestEmail: "guest1@purecap.test",
+          idempotencyKey: "idem-race-1",
+        })),
+        payFetch("/checkout/session", jsonReq("POST", {
+          items: [{ variantId: limitedVarId, quantity: 1 }],
+          shippingAddress: address,
+          guestEmail: "guest2@purecap.test",
+          idempotencyKey: "idem-race-2",
+        })),
+      ]);
+      const statuses = [c1.status, c2.status].sort((a, b) => a - b);
+      assert.deepEqual(statuses, [201, 409]);
+
+      const winnerRes = c1.status === 201 ? c1 : c2;
+      const winner = (await winnerRes.json()).data;
+      const winnerKey = c1.status === 201 ? "idem-race-1" : "idem-race-2";
+
+      // Idempotent replay returns same razorpayOrderId without creating another order
+      const ordersBeforeReplay = rzpOrderSeq;
+      const replayRes = await payFetch("/checkout/session", jsonReq("POST", {
+        items: [{ variantId: limitedVarId, quantity: 1 }],
+        shippingAddress: address,
+        guestEmail: c1.status === 201 ? "guest1@purecap.test" : "guest2@purecap.test",
+        idempotencyKey: winnerKey,
+      }));
+      assert.equal(replayRes.status, 200);
+      assert.equal((await replayRes.json()).data.razorpayOrderId, winner.razorpayOrderId);
+      assert.equal(rzpOrderSeq, ordersBeforeReplay);
+
+      // Invalid signature rejected
+      const badVerify = await payFetch("/checkout/verify", jsonReq("POST", {
+        orderId: winner.orderId,
+        razorpayOrderId: winner.razorpayOrderId,
+        razorpayPaymentId: "pay_mock_1",
+        razorpaySignature: "0".repeat(64),
+      }));
+      assert.equal(badVerify.status, 400);
+
+      // Valid signature reconciles order, commits reservation, sends confirmation & returns trackingToken
+      const validSig = createHmac("sha256", rzpKeySecret)
+        .update(`${winner.razorpayOrderId}|pay_mock_1`)
+        .digest("hex");
+      const verified = await payFetch("/checkout/verify", jsonReq("POST", {
+        orderId: winner.orderId,
+        razorpayOrderId: winner.razorpayOrderId,
+        razorpayPaymentId: "pay_mock_1",
+        razorpaySignature: validSig,
+      }));
+      assert.equal(verified.status, 200);
+      const verifiedData = (await verified.json()).data;
+      assert.equal(verifiedData.paymentStatus, "paid");
+      assert.ok(verifiedData.trackingToken);
+
+      const tracked = await payFetch(`/orders/track/${encodeURIComponent(verifiedData.trackingToken)}`);
+      assert.equal(tracked.status, 200);
+      assert.equal((await tracked.json()).data.reference, winner.reference);
+
+      // Idempotent partial + full refunds
+      const partialRefund = await payFetch(`/admin/orders/${winner.orderId}/refunds`, jsonReq("POST", {
+        amountPaise: 100000,
+        reason: "Partial goodwill refund",
+        idempotencyKey: "refund-idem-1",
+      }, adminHeaders));
+      assert.equal(partialRefund.status, 201);
+      assert.equal((await partialRefund.json()).data.paymentStatus, "partially_refunded");
+
+      const replayRefund = await payFetch(`/admin/orders/${winner.orderId}/refunds`, jsonReq("POST", {
+        amountPaise: 100000,
+        reason: "Partial goodwill refund",
+        idempotencyKey: "refund-idem-1",
+      }, adminHeaders));
+      assert.equal(replayRefund.status, 200);
+      assert.equal((await replayRefund.json()).data.idempotentReplay, true);
+      assert.equal(rzpRefundCalls, 1);
+
+      const overRefund = await payFetch(`/admin/orders/${winner.orderId}/refunds`, jsonReq("POST", {
+        amountPaise: 999999,
+        idempotencyKey: "refund-idem-over",
+      }, adminHeaders));
+      assert.equal(overRefund.status, 422);
+
+      const restRefund = await payFetch(`/admin/orders/${winner.orderId}/refunds`, jsonReq("POST", {
+        amountPaise: winner.amountPaise - 100000,
+        reason: "Remaining refund",
+        idempotencyKey: "refund-idem-2",
+      }, adminHeaders));
+      assert.equal(restRefund.status, 201);
+      assert.equal((await restRefund.json()).data.paymentStatus, "refunded");
+
+      // Test failed webhook stock release + webhook deduplication + reservation expiration
+      const lot = await Inventory.findOne({ variantId: limitedVarId });
+      lot.onHand = 3;
+      await lot.save();
+
+      const failSessionRes = await payFetch("/checkout/session", jsonReq("POST", {
+        items: [{ variantId: limitedVarId, quantity: 1 }],
+        shippingAddress: address,
+        guestEmail: "guest3@purecap.test",
+        idempotencyKey: "idem-fail-1",
+      }));
+      assert.equal(failSessionRes.status, 201);
+      const failSession = (await failSessionRes.json()).data;
+
+      const failHookBody = JSON.stringify({
+        event: "payment.failed",
+        payload: { payment: { entity: { id: "pay_fail_1", order_id: failSession.razorpayOrderId, error_code: "BAD_REQUEST_ERROR", error_description: "Cancelled" } } },
+      });
+      const badHook = await payFetch("/webhooks/payments/razorpay", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Razorpay-Signature": "bad", "X-Razorpay-Event-Id": "evt_1" },
+        body: failHookBody,
+      });
+      assert.equal(badHook.status, 401);
+
+      const hookSig = createHmac("sha256", rzpWebhookSecret).update(failHookBody).digest("hex");
+      const okHook = await payFetch("/webhooks/payments/razorpay", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Razorpay-Signature": hookSig, "X-Razorpay-Event-Id": "evt_1" },
+        body: failHookBody,
+      });
+      assert.equal(okHook.status, 200);
+      assert.equal((await okHook.json()).data.duplicate, false);
+
+      const dupHook = await payFetch("/webhooks/payments/razorpay", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Razorpay-Signature": hookSig, "X-Razorpay-Event-Id": "evt_1" },
+        body: failHookBody,
+      });
+      assert.equal((await dupHook.json()).data.duplicate, true);
+
+      const updatedLotAfterFail = await Inventory.findById(lot._id);
+      assert.equal(updatedLotAfterFail.reserved, 1); // Only winner's committed unit remains reserved
+
+      // Reservation expiry cleanup
+      const expSessionRes = await payFetch("/checkout/session", jsonReq("POST", {
+        items: [{ variantId: limitedVarId, quantity: 1 }],
+        shippingAddress: address,
+        guestEmail: "guest4@purecap.test",
+        idempotencyKey: "idem-exp-1",
+      }));
+      assert.equal(expSessionRes.status, 201);
+      const expSession = (await expSessionRes.json()).data;
+      await Reservation.updateOne({ orderId: expSession.orderId }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+      const expiredCount = await releaseExpiredReservations();
+      assert.equal(expiredCount, 1);
+      const lotAfterExpiry = await Inventory.findById(lot._id);
+      assert.equal(lotAfterExpiry.reserved, 1);
+      const expAttempt = await PaymentAttempt.findOne({ orderId: expSession.orderId });
+      assert.equal(expAttempt.status, "failed");
+    } finally {
+      await new Promise((resolve) => payServer.close(resolve));
+    }
   });
 });

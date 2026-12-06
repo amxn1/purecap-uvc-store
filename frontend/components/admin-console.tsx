@@ -395,6 +395,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
   const dashboardData = result.data && "dailyRevenue" in result.data ? result.data : undefined;
   const canShip = isSuperAdmin || permissions.includes("shipments:write");
   const canProcess = isSuperAdmin || permissions.includes("orders:write");
+  const canRefund = isSuperAdmin || permissions.includes("refunds:write");
   const canExport = isSuperAdmin || permissions.includes("analytics:export");
   const canUploadMedia = isSuperAdmin || permissions.includes("media:write");
   const canWriteCatalog = isSuperAdmin || permissions.includes("catalog:write");
@@ -515,7 +516,70 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
               </details>
             )}
           </div>
-          <div className="admin-tools"><h2>Refunds</h2><p className="muted">Online refunds are unavailable until a payment provider is connected.</p></div>
+          <div className="admin-tools">
+            <h2>Payments &amp; Refunds</h2>
+            {order.paymentAttempts?.length ? (
+              <ul className="stack-list">
+                {order.paymentAttempts.map((attempt) => (
+                  <li key={attempt.id}>
+                    <strong>{attempt.provider.toUpperCase()}</strong> · {labelStatus(attempt.status)} · {money(attempt.amountPaise, order.currency)}
+                    {attempt.providerOrderId ? ` · Order ${attempt.providerOrderId}` : ""}
+                    {attempt.providerPaymentId ? ` · Payment ${attempt.providerPaymentId}` : ""}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted">No provider payment attempts recorded for this order.</p>
+            )}
+            {Boolean(order.refunds?.length) && (
+              <div className="admin-tools">
+                <strong>Refund history ({money(order.refundedPaise ?? 0, order.currency)} refunded)</strong>
+                <ul className="stack-list">
+                  {order.refunds?.map((r) => (
+                    <li key={r.id}>
+                      {money(r.amountPaise, order.currency)} · {labelStatus(r.status)}
+                      {r.providerRefundId ? ` · ${r.providerRefundId}` : ""}
+                      {r.reason ? ` · ${r.reason}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {canRefund && ["paid", "partially_refunded"].includes(order.paymentStatus) && (order.totalPaise - (order.refundedPaise ?? 0)) > 0 && (
+              <details className="admin-tools">
+                <summary>Issue Razorpay refund (remaining {money(order.totalPaise - (order.refundedPaise ?? 0), order.currency)})</summary>
+                <form
+                  className="stack-form"
+                  style={{ marginTop: "10px", maxWidth: "420px" }}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const f = new FormData(e.currentTarget);
+                    const amountInr = Number(f.get("amountInr") || 0);
+                    const reason = String(f.get("reason") || "").trim();
+                    void change("POST", `/admin/orders/${orderId}/refunds`, {
+                      amountPaise: Math.round(amountInr * 100),
+                      ...(reason ? { reason } : {}),
+                      idempotencyKey: `refund-${orderId}-${Date.now()}`,
+                    }, "Refund processed via Razorpay.");
+                  }}
+                >
+                  <label>Refund amount (INR ₹)
+                    <input
+                      name="amountInr"
+                      type="number"
+                      min="0.01"
+                      max={((order.totalPaise - (order.refundedPaise ?? 0)) / 100).toFixed(2)}
+                      step="0.01"
+                      defaultValue={((order.totalPaise - (order.refundedPaise ?? 0)) / 100).toFixed(2)}
+                      required
+                    />
+                  </label>
+                  <label>Reason<input name="reason" placeholder="Customer return / quality issue" maxLength={500} /></label>
+                  <button className="button secondary small" disabled={working}>Process refund</button>
+                </form>
+              </details>
+            )}
+          </div>
         </section>}
         {section === "products" && <>
           {canWriteCatalog && (
