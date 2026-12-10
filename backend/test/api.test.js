@@ -252,4 +252,15 @@ test("CSV escaping neutralizes formulas and new models/handlers enforce boundari
     body: JSON.stringify({}),
   });
   assert.equal(rateLimited.status, 429);
+
+  // NoSQL operator injection & regex injection payloads are rejected at validation layer
+  assert.equal(
+    (await request("/auth/login", jsonPost({ email: { $ne: null }, password: { $ne: null } }))).status,
+    400,
+  );
+  assert.equal(
+    (await request("/orders/track/request", jsonPost({ reference: { $gt: "" }, email: "buyer@example.com" }))).status,
+    400,
+  );
+  assert.equal((await request("/products?q[$ne]=x")).status, 400);
 });

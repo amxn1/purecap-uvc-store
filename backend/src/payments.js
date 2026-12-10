@@ -637,8 +637,8 @@ export function paymentHandlers(config) {
       }
 
       if (eventType === "payment.captured" || eventType === "order.paid") {
-        const providerOrderId = paymentEntity?.order_id;
-        const providerPaymentId = paymentEntity?.id;
+        const providerOrderId = typeof paymentEntity?.order_id === "string" ? paymentEntity.order_id : "";
+        const providerPaymentId = typeof paymentEntity?.id === "string" ? paymentEntity.id : "";
         if (providerOrderId && providerPaymentId) {
           const attempt = await PaymentAttempt.findOne({ providerOrderId });
           const order = attempt ? await Order.findById(attempt.orderId) : null;
@@ -652,7 +652,7 @@ export function paymentHandlers(config) {
           }
         }
       } else if (eventType === "payment.failed") {
-        const providerOrderId = paymentEntity?.order_id;
+        const providerOrderId = typeof paymentEntity?.order_id === "string" ? paymentEntity.order_id : "";
         if (providerOrderId) {
           const attempt = await PaymentAttempt.findOne({ providerOrderId });
           if (attempt) {
@@ -661,9 +661,9 @@ export function paymentHandlers(config) {
               {
                 $set: {
                   status: "failed",
-                  providerPaymentId: paymentEntity.id,
-                  failureCode: paymentEntity.error_code,
-                  failureReason: paymentEntity.error_description,
+                  providerPaymentId: typeof paymentEntity.id === "string" ? paymentEntity.id : undefined,
+                  failureCode: typeof paymentEntity.error_code === "string" ? paymentEntity.error_code : undefined,
+                  failureReason: typeof paymentEntity.error_description === "string" ? paymentEntity.error_description : undefined,
                 },
               },
             );
@@ -686,7 +686,7 @@ export function paymentHandlers(config) {
             }
           }
         }
-      } else if (eventType === "refund.processed" && refundEntity?.id) {
+      } else if (eventType === "refund.processed" && typeof refundEntity?.id === "string") {
         await Refund.updateOne(
           { providerRefundId: refundEntity.id },
           { $set: { status: "processed", processedAt: new Date() } },
