@@ -97,7 +97,7 @@ export function createApp(config = getConfig()) {
   app.disable("x-powered-by");
   if (config.trustProxyHops) app.set("trust proxy", config.trustProxyHops);
   app.use(requestId, requestLogger, helmet(), cors({
-    origin: config.frontendOrigin,
+    origin: config.frontendOrigins?.length ? config.frontendOrigins : config.frontendOrigin,
     credentials: true
   }), express.json({
     limit: "64kb",

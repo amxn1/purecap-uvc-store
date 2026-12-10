@@ -4,7 +4,12 @@ function integer(value, fallback) {
 
 export function getConfig(env = process.env) {
   const production = env.NODE_ENV === "production";
-  const frontendOrigin = new URL(env.FRONTEND_ORIGIN || env.CLIENT_URL || "http://localhost:3000").origin;
+  const rawOrigins = (env.FRONTEND_ORIGIN || env.CLIENT_URL || "http://localhost:3000")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const frontendOrigins = [...new Set(rawOrigins.map((item) => new URL(item).origin))];
+  const frontendOrigin = frontendOrigins[0] || "http://localhost:3000";
   const shippingFeePaise = integer(env.SHIPPING_FEE_PAISE, 0);
   const pinPrefixes = (env.SERVICEABLE_PIN_PREFIXES || "").split(",")
     .map((prefix) => prefix.trim()).filter(Boolean);
@@ -23,6 +28,7 @@ export function getConfig(env = process.env) {
     port,
     trustProxyHops,
     frontendOrigin,
+    frontendOrigins,
     mongoUri: env.MONGODB_URI || env.MONGO_URI || "",
     allowDemoCatalog: !production && env.ALLOW_DEMO_CATALOG !== "false",
     accessSecret: env.JWT_ACCESS_SECRET || "",

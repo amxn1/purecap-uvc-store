@@ -74,8 +74,9 @@ function assertAuthReady(config) {
 }
 
 export function requireOrigin(config) {
+  const allowed = config.frontendOrigins?.length ? config.frontendOrigins : [config.frontendOrigin];
   return function checkOrigin(req, _res, next) {
-    if (req.get("Origin") && req.get("Origin") !== config.frontendOrigin) {
+    if (req.get("Origin") && !allowed.includes(req.get("Origin"))) {
       return next(new ApiError(403, "ORIGIN_NOT_ALLOWED", "Request origin is not allowed."));
     }
     next();

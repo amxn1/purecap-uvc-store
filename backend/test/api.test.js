@@ -75,6 +75,13 @@ test("protected APIs enforce sign-in and cookie actions reject foreign origins",
   }
   const crossSite = await request("/auth/refresh", jsonPost({}, { Origin: "https://other.example" }));
   assert.equal(crossSite.status, 403);
+  const multiReq = await testApi(context, { FRONTEND_ORIGIN: "https://purecap.cv,https://purecap-uvc-store.vercel.app" });
+  const allowedPrimary = await multiReq("/auth/refresh", jsonPost({}, { Origin: "https://purecap.cv" }));
+  assert.notEqual(allowedPrimary.status, 403);
+  const allowedFallback = await multiReq("/auth/refresh", jsonPost({}, { Origin: "https://purecap-uvc-store.vercel.app" }));
+  assert.notEqual(allowedFallback.status, 403);
+  const rejectedForeign = await multiReq("/auth/refresh", jsonPost({}, { Origin: "https://evil.example" }));
+  assert.equal(rejectedForeign.status, 403);
   const malformedLogin = await request("/auth/login", jsonPost({ email: "invalid", password: "x" }));
   assert.equal(malformedLogin.status, 400);
   const noSession = await request("/auth/logout", jsonPost({}));
