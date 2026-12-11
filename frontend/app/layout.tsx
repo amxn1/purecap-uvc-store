@@ -6,7 +6,7 @@ import "./account-polish.css";
 import "./product-showcase.css";
 import "./bottle-hero.css";
 
-const site = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+const site = process.env.NEXT_PUBLIC_SITE_URL ?? "https://purecap.cv";
 
 export const viewport: Viewport = {
   themeColor: "#1f3c2f",
@@ -15,10 +15,30 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: { default: "PureCap · Everyday UV-C water bottle", template: "%s · PureCap" },
-  description: "Discover PureCap One, a vacuum-insulated steel bottle with a one-touch UV-C cycle for already potable water.",
+  title: { default: "PureCap · Insulated UV-C Stainless Steel Water Bottle India", template: "%s · PureCap" },
+  description: "Discover PureCap insulated stainless-steel bottles with a one-touch closed-cap UV-C cycle, removable washable gasket, and affordable spare caps in India.",
+  keywords: [
+    "PureCap UV-C water bottle",
+    "UV-C insulated stainless steel bottle India",
+    "closed-cap UV-C water bottle",
+    "self-cleaning insulated bottle India",
+  ],
   metadataBase: new URL(site),
   manifest: "/manifest.webmanifest",
+  openGraph: {
+    type: "website",
+    locale: "en_IN",
+    siteName: "PureCap",
+    title: "PureCap · Insulated UV-C Stainless Steel Water Bottle India",
+    description: "Vacuum-insulated steel bottles with a manual closed-cap UV-C cycle, removable gasket, and modular spare caps.",
+    images: [{ url: "/images/purecap-hero.webp", width: 1200, height: 630, alt: "PureCap insulated UV-C stainless-steel bottle" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "PureCap · Insulated UV-C Stainless Steel Water Bottle India",
+    description: "Vacuum-insulated steel bottles with a manual closed-cap UV-C cycle and modular spare caps.",
+    images: ["/images/purecap-hero.webp"],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
@@ -34,5 +54,54 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en-IN"><body><Shell>{children}</Shell></body></html>;
+  const organizationJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: "PureCap",
+    url: site,
+    logo: new URL("/icons/icon-512.png", site).href,
+    email: "support@purecap.store",
+    description: "India-first D2C hydration brand building vacuum-insulated stainless-steel bottles with a closed-cap UV-C hygiene cycle and replaceable spares.",
+    knowsAbout: [
+      "UV-C insulated water bottle",
+      "Closed-cap UV-C bottle safety interlock",
+      "Vacuum-insulated stainless steel bottle India",
+    ],
+    contactPoint: {
+      "@type": "ContactPoint",
+      contactType: "customer support",
+      email: "support@purecap.store",
+      areaServed: "IN",
+      availableLanguage: ["en", "hi"],
+    },
+    address: {
+      "@type": "PostalAddress",
+      addressLocality: "Bengaluru",
+      addressRegion: "Karnataka",
+      postalCode: "560001",
+      addressCountry: "IN",
+    },
+  };
+
+  const websiteJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: "PureCap",
+    url: site,
+    potentialAction: {
+      "@type": "SearchAction",
+      target: `${site}/shop?q={search_term_string}`,
+      "query-input": "required name=search_term_string",
+    },
+  };
+
+  return (
+    <html lang="en-IN">
+      <body>
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationJsonLd).replace(/</g, "\\u003c") }} />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd).replace(/</g, "\\u003c") }} />
+        <Shell>{children}</Shell>
+      </body>
+    </html>
+  );
 }

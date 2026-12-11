@@ -61,8 +61,8 @@ function Footer() {
   return <footer className="footer"><div className="container">
     <div className="footer-grid">
       <div><Wordmark /><p>Insulated UV-C bottles for everyday drinking water.</p></div>
-      <div><h2>Explore</h2><Link href="/shop">Shop</Link><Link href="/how-it-works">How it works</Link><Link href="/care">Care</Link></div>
-      <div><h2>Support</h2><Link href="/track">Track order</Link><Link href="/shipping-returns">Shipping & returns</Link><Link href="/help">Contact & questions</Link><InstallAppButton className="text-link bare footer-install-btn" label="Install App" /></div>
+      <div><h2>Explore</h2><Link href="/shop">Shop</Link><Link href="/how-it-works">How it works</Link><Link href="/care">Care</Link><Link href="/about">About PureCap</Link></div>
+      <div><h2>Support</h2><Link href="/track">Track order</Link><Link href="/shipping-returns">Shipping & returns</Link><Link href="/help">Help & FAQ</Link><Link href="/contact">Contact us</Link><InstallAppButton className="text-link bare footer-install-btn" label="Install App" /></div>
       <div className="footer-signup"><h2>Product updates</h2><p>Get launch and availability news by email.</p><Subscribe /></div>
     </div>
     <div className="footer-bottom"><span>© {new Date().getFullYear()} PureCap</span><Link href="/privacy">Privacy</Link><Link href="/admin/login">Staff sign-in <ArrowUpRight size={13} /></Link></div>

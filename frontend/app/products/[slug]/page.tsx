@@ -20,10 +20,26 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const product = await getProduct(slug);
   if (!product) return {};
+  const title = product.seo?.title || product.title;
+  const description = product.seo?.description || product.shortDescription;
+  const ogImage = product.gallery[0]?.url || "/images/purecap-hero.webp";
   return {
-    title: product.seo?.title || product.title,
-    description: product.seo?.description || product.shortDescription,
+    title,
+    description,
     alternates: { canonical: `/products/${slug}` },
+    openGraph: {
+      type: "website",
+      url: `/products/${slug}`,
+      title: `${title} · PureCap`,
+      description,
+      images: [{ url: ogImage, alt: product.gallery[0]?.alt || product.title }],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: `${title} · PureCap`,
+      description,
+      images: [ogImage],
+    },
     robots: product.isDemo ? { index: false } : undefined,
   };
 }
@@ -38,7 +54,8 @@ export default async function ProductPage({ params }: Props) {
     ...product,
     gallery: [...product.gallery, { url: "/images/purecap-cap.webp", alt: "Close-up of the PureCap bottle cap and its status light" }],
   } : product;
-  const base = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+  const base = process.env.NEXT_PUBLIC_SITE_URL ?? "https://purecap.cv";
+  const ratingCount = product.ratingSummary?.count ?? 0;
   const data = {
     "@context": "https://schema.org",
     "@type": "Product",
@@ -46,14 +63,31 @@ export default async function ProductPage({ params }: Props) {
     description: product.shortDescription,
     image: product.gallery.map(({ url }) => new URL(url, base).href),
     brand: { "@type": "Brand", name: "PureCap" },
+    ...(ratingCount > 0 ? {
+      aggregateRating: {
+        "@type": "AggregateRating",
+        ratingValue: product.ratingSummary?.average ?? 5,
+        reviewCount: ratingCount,
+      },
+    } : {}),
     offers: product.variants.map((variant) => ({
       "@type": "Offer", sku: variant.sku, priceCurrency: variant.currency, price: variant.pricePaise / 100,
       availability: `https://schema.org/${variant.availableQuantity > 0 ? "InStock" : "OutOfStock"}`,
       url: new URL(`/products/${slug}`, base).href,
     })),
   };
+  const breadcrumbJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: base },
+      { "@type": "ListItem", position: 2, name: "Shop", item: new URL("/shop", base).href },
+      { "@type": "ListItem", position: 3, name: product.title, item: new URL(`/products/${slug}`, base).href },
+    ],
+  };
   return <div className="container page-section commerce-product">
     {!product.isDemo && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(data).replace(/</g, "\\u003c") }} />}
+    {!product.isDemo && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd).replace(/</g, "\\u003c") }} />}
     <nav aria-label="Breadcrumb" className="breadcrumbs">
       <Link href="/">Home</Link><ChevronRight size={14} aria-hidden="true" />
       <Link href="/shop">Shop</Link><ChevronRight size={14} aria-hidden="true" />

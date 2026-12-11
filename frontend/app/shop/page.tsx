@@ -4,7 +4,24 @@ import { ArrowRight, ChevronRight, SearchX, SlidersHorizontal } from "lucide-rea
 import { ProductVisual } from "@/components/product-visual";
 import { listProducts, money } from "@/lib/catalog";
 
-export const metadata: Metadata = { title: "Shop", alternates: { canonical: "/shop" } };
+export const metadata: Metadata = {
+  title: "Shop UV-C Insulated Bottles",
+  description: "Compare and buy PureCap vacuum-insulated UV-C stainless-steel bottles in 350 mL, 500 mL, and 750 mL across Forest, Slate, Rose, and Yellow.",
+  alternates: { canonical: "/shop" },
+  openGraph: {
+    type: "website",
+    url: "/shop",
+    title: "Shop PureCap UV-C Insulated Bottles",
+    description: "Vacuum-insulated steel bottles from ₹2,299 with closed-cap UV-C hygiene and removable washable gaskets.",
+    images: [{ url: "/images/purecap-hero.webp", width: 1200, height: 630, alt: "PureCap UV-C insulated bottle collection" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Shop PureCap UV-C Insulated Bottles",
+    description: "Insulated UV-C water bottles in 350 mL, 500 mL, and 750 mL across India.",
+    images: ["/images/purecap-hero.webp"],
+  },
+};
 type Search = Record<string, string | string[] | undefined>;
 
 export default async function Shop({ searchParams }: { searchParams: Promise<Search> }) {
@@ -25,7 +42,24 @@ export default async function Shop({ searchParams }: { searchParams: Promise<Sea
     copy.set("page", String(next));
     return `/shop?${copy}`;
   }
+  const base = process.env.NEXT_PUBLIC_SITE_URL ?? "https://purecap.cv";
+  const collectionJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "CollectionPage",
+    name: "PureCap UV-C Bottle Collection",
+    url: new URL("/shop", base).href,
+    mainEntity: {
+      "@type": "ItemList",
+      itemListElement: data.filter((p) => !p.isDemo).map((product, idx) => ({
+        "@type": "ListItem",
+        position: idx + 1,
+        url: new URL(`/products/${product.slug}`, base).href,
+        name: product.title,
+      })),
+    },
+  };
   return <section className="container page-section commerce-shop">
+    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(collectionJsonLd).replace(/</g, "\\u003c") }} />
     <nav aria-label="Breadcrumb" className="breadcrumbs">
       <Link href="/">Home</Link><ChevronRight size={14} aria-hidden="true" /><span aria-current="page">Shop</span>
     </nav>

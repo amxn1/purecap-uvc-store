@@ -1,8 +1,38 @@
 import type { MetadataRoute } from "next";
 import { listProducts } from "@/lib/catalog";
 
+const staticRoutes = [
+  { path: "", changeFrequency: "daily" as const, priority: 1.0 },
+  { path: "/shop", changeFrequency: "daily" as const, priority: 0.9 },
+  { path: "/how-it-works", changeFrequency: "monthly" as const, priority: 0.8 },
+  { path: "/about", changeFrequency: "monthly" as const, priority: 0.7 },
+  { path: "/care", changeFrequency: "monthly" as const, priority: 0.7 },
+  { path: "/help", changeFrequency: "monthly" as const, priority: 0.7 },
+  { path: "/contact", changeFrequency: "monthly" as const, priority: 0.6 },
+  { path: "/shipping-returns", changeFrequency: "monthly" as const, priority: 0.6 },
+  { path: "/privacy", changeFrequency: "yearly" as const, priority: 0.4 },
+];
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const base = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+  const base = process.env.NEXT_PUBLIC_SITE_URL ?? "https://purecap.cv";
   const { data } = await listProducts();
-  return ["", "/shop", "/how-it-works", "/care", "/help", ...data.filter((item) => !item.isDemo).map(({ slug }) => `/products/${slug}`)].map((path) => ({ url: `${base}${path}` }));
+  const now = new Date();
+  const productRoutes = data
+    .filter((item) => !item.isDemo)
+    .map(({ slug }) => ({
+      url: `${base}/products/${slug}`,
+      lastModified: now,
+      changeFrequency: "weekly" as const,
+      priority: 0.85,
+    }));
+
+  return [
+    ...staticRoutes.map(({ path, changeFrequency, priority }) => ({
+      url: `${base}${path}`,
+      lastModified: now,
+      changeFrequency,
+      priority,
+    })),
+    ...productRoutes,
+  ];
 }
