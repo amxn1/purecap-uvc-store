@@ -8,7 +8,7 @@ import { z } from "zod";
 import { authConfigured } from "./config.js";
 import { ApiError, objectId, rateLimitHandler, send } from "./http.js";
 import { assertDeliveryReady, sendMail } from "./mail.js";
-import { AuthChallenge, RefreshSession, User } from "./models/index.js";
+import { AuthChallenge, NewsletterSubscriber, RefreshSession, User } from "./models/index.js";
 
 const issuer = "uv-c-store-api";
 const otpSeconds = 600;
@@ -21,11 +21,17 @@ const email = z.string().trim().toLowerCase().email().max(254);
 const password = z.string().min(8).max(72)
   .refine((value) => Buffer.byteLength(value, "utf8") <= 72, "Use at most 72 password bytes.");
 const credentials = z.object({ email, password }).strict();
-const signup = credentials.extend({ name: z.string().trim().min(1).max(100) });
+const signup = credentials.extend({
+  name: z.string().trim().min(1).max(100),
+  marketingOptIn: z.boolean().default(false),
+});
 const otpSchema = z.object({ challengeId: objectId, otp: z.string().regex(/^\d{6}$/) }).strict();
 const resendSchema = z.object({ challengeId: objectId }).strict();
 const resetSchema = z.object({ challengeId: objectId, token: z.string().regex(/^[a-f0-9]{64}$/), password }).strict();
-const profileSchema = z.object({ name: z.string().trim().min(1).max(100) }).strict();
+const profileSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  marketingOptIn: z.boolean().optional(),
+}).strict();
 
 export function authLimiter() {
   return rateLimit({ windowMs: 15 * 60 * 1000, limit: 35, standardHeaders: "draft-7",
@@ -123,8 +129,14 @@ function tokenHash(token) {
 }
 
 function accountView(user) {
-  return { id: String(user._id), email: user.email, name: user.name, role: user.role,
-    permissions: user.permissions || [] };
+  return {
+    id: String(user._id),
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    marketingOptIn: Boolean(user.marketingOptIn),
+    permissions: user.permissions || [],
+  };
 }
 
 function readToken(token, config, audience, type) {
@@ -294,14 +306,23 @@ export function customerAuth(config) {
     let user;
     const passwordHash = await bcrypt.hash(input.password, passwordCost);
     try {
-      user = await User.create({ email: input.email, name: input.name, accountType: "customer",
-        role: "customer", passwordHash });
+      user = await User.create({
+        email: input.email,
+        name: input.name,
+        accountType: "customer",
+        role: "customer",
+        passwordHash,
+        marketingOptIn: input.marketingOptIn,
+        marketingOptInAt: input.marketingOptIn ? new Date() : null,
+      });
     } catch (error) {
       if (error.code !== 11000) throw error;
       const existing = await User.findOne({ email: input.email, accountType: "customer" });
       if (existing && !existing.verifiedAt && !existing.blockedAt) {
         existing.name = input.name;
         existing.passwordHash = passwordHash;
+        existing.marketingOptIn = input.marketingOptIn;
+        existing.marketingOptInAt = input.marketingOptIn ? new Date() : null;
         user = await existing.save();
       }
     }
@@ -325,6 +346,21 @@ export function customerAuth(config) {
     const identity = { _id: challenge.userId, accountType: "customer", blockedAt: null };
     await User.updateOne({ ...identity, verifiedAt: null }, { $set: { verifiedAt: new Date() } });
     const user = await activeUser(challenge.userId, "customer");
+    if (challenge.purpose === "signup" && user.marketingOptIn) {
+      await NewsletterSubscriber.findOneAndUpdate(
+        { email: user.email },
+        {
+          $set: {
+            status: "subscribed",
+            name: user.name,
+            source: "signup",
+            subscribedAt: new Date(),
+            unsubscribedAt: null,
+          },
+        },
+        { upsert: true },
+      );
+    }
     return startSession(config, res, user, "customer");
   });
   router.post("/resend-otp", limit, async (req, res) => {
@@ -394,8 +430,19 @@ export function accountRouter(config) {
   router.use(requireRole(config, "customer"));
   router.get("/", (req, res) => send(res, accountView(req.user)));
   router.patch("/", async (req, res) => {
-    const { name } = profileSchema.parse(req.body);
+    const { name, marketingOptIn } = profileSchema.parse(req.body);
     req.user.name = name;
+    if (marketingOptIn !== undefined) {
+      req.user.marketingOptIn = marketingOptIn;
+      req.user.marketingOptInAt = marketingOptIn ? new Date() : null;
+      await NewsletterSubscriber.findOneAndUpdate(
+        { email: req.user.email },
+        marketingOptIn
+          ? { $set: { status: "subscribed", name, source: "account", subscribedAt: new Date(), unsubscribedAt: null } }
+          : { $set: { status: "unsubscribed", unsubscribedAt: new Date() } },
+        { upsert: marketingOptIn },
+      );
+    }
     await req.user.save();
     return send(res, accountView(req.user));
   });

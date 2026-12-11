@@ -97,10 +97,16 @@ export function publicExtrasHandlers(config) {
       const input = unsubscribeSchema.parse(req.body);
       const email = input.token ? verifyUnsubscribeToken(config, input.token) : input.email;
       assertDbReady();
-      await NewsletterSubscriber.findOneAndUpdate(
-        { email },
-        { $set: { status: "unsubscribed", unsubscribedAt: new Date() } }
-      );
+      await Promise.all([
+        NewsletterSubscriber.findOneAndUpdate(
+          { email },
+          { $set: { status: "unsubscribed", unsubscribedAt: new Date() } }
+        ),
+        User.updateOne(
+          { email, accountType: "customer" },
+          { $set: { marketingOptIn: false } }
+        ),
+      ]);
       return send(res, { subscribed: false, email });
     },
 

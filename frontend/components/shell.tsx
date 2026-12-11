@@ -49,8 +49,9 @@ function Header() {
       </nav>
       <div className="nav-icons">
         <InstallAppButton className="button secondary small header-install-btn" label="Install App" />
+        {!customer && <Link className="button secondary small desktop-only" href="/signup">Sign up</Link>}
         <Link className="icon-btn desktop-only" href="/help" aria-label="Help"><CircleHelp size={20} /></Link>
-        <Link className="icon-btn" href={customer ? "/account" : "/login"} aria-label="Account"><UserRound size={20} /></Link>
+        <Link className="icon-btn" href={customer ? "/account" : "/login"} aria-label={customer ? "Account" : "Sign in"}><UserRound size={20} /></Link>
         <Link className="icon-btn cart-icon" href="/cart" aria-label={`Cart, ${count} items`}><ShoppingBag size={20} />{count > 0 && <span>{count}</span>}</Link>
       </div>
     </div>

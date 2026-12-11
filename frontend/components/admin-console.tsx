@@ -131,6 +131,12 @@ type AuditRecord = {
   createdAt: string;
 };
 
+type SubscribersResponse = {
+  totalSubscribed: number;
+  totalUnsubscribed: number;
+  subscribers: { id: string; email: string; name?: string; source: string; status: string; subscribedAt?: string }[];
+};
+
 type MediaSignResult = {
   cloudName: string;
   apiKey: string;
@@ -175,6 +181,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
   const [holdImpact, setHoldImpact] = useState<HoldImpact | null>(null);
   const [testimonialsDraft, setTestimonialsDraft] = useState<{ quote: string; author: string }[]>([]);
   const [abandonedSummary, setAbandonedSummary] = useState<string>("");
+  const [updateSummary, setUpdateSummary] = useState<string>("");
   const router = useRouter();
   const config = adminSections[section];
   const SectionIcon = adminIcons[section];
@@ -200,6 +207,11 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
   );
   const auditResult = useResource<AuditRecord[]>(
     allowed && section === "staff" && isSuperAdmin ? "/admin/audit" : null,
+    staff?.accessToken,
+    revision,
+  );
+  const subscribersResult = useResource<SubscribersResponse>(
+    allowed && section === "staff" && isSuperAdmin ? "/admin/notifications/subscribers" : null,
     staff?.accessToken,
     revision,
   );
@@ -381,6 +393,28 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
     );
     if (summary) {
       setAbandonedSummary(`Processed ${summary.processed} stale cart(s): ${summary.sent} sent, ${summary.skipped} skipped.`);
+    }
+  }
+
+  async function sendProductAnnouncement(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const productSlug = String(fields.get("productSlug") || "").trim();
+    const summary = await change<{ campaignId: string; processed: number; sent: number; skipped: number }>(
+      "POST",
+      "/admin/notifications/product-updates",
+      {
+        subject: String(fields.get("subject") || "").trim(),
+        headline: String(fields.get("headline") || "").trim(),
+        message: String(fields.get("message") || "").trim(),
+        ...(productSlug ? { productSlug } : {}),
+      },
+      "Product update campaign processed.",
+    );
+    if (summary) {
+      setUpdateSummary(`Campaign ${summary.campaignId}: ${summary.sent} sent, ${summary.skipped} skipped out of ${summary.processed} opted-in subscriber(s).`);
+      form.reset();
     }
   }
 
@@ -1279,6 +1313,44 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                 </div>
               ))}
             </div> : <p className="muted">No staff accounts found.</p>}
+          </section>
+          <section className="panel admin-tools">
+            <h2>Product update subscribers &amp; launches</h2>
+            <p className="muted">
+              Send announcements (new bottles, restocks, spare caps) strictly to users who opted in during signup, account settings, or footer subscribe. Every email includes a 1-click unsubscribe link.
+            </p>
+            {subscribersResult.data && (
+              <p style={{ marginTop: "8px", fontSize: "14px" }}>
+                <strong>{subscribersResult.data.totalSubscribed}</strong> opted-in subscriber(s) · {subscribersResult.data.totalUnsubscribed} unsubscribed
+              </p>
+            )}
+            <form className="stack-form" style={{ marginTop: "12px", maxWidth: "560px" }} onSubmit={sendProductAnnouncement}>
+              <label>Email subject<input name="subject" maxLength={140} placeholder="New PureCap Titanium 750 mL is here" required /></label>
+              <label>Headline<input name="headline" maxLength={160} placeholder="Meet the newest PureCap bottle" required /></label>
+              <label>Featured product slug (optional)<input name="productSlug" maxLength={80} placeholder="purecap-one" /></label>
+              <label>Announcement message<textarea name="message" rows={4} maxLength={2000} placeholder="Share details on new bottle sizes, colors, or spare cap drops..." required /></label>
+              <div className="button-row">
+                <button className="button small" disabled={working}>Send update to opted-in subscribers</button>
+                {updateSummary && <span className="muted" style={{ fontSize: "13px" }}>{updateSummary}</span>}
+              </div>
+            </form>
+            {subscribersResult.data?.subscribers?.length ? (
+              <div className="admin-table-wrap" style={{ marginTop: "14px" }}>
+                <table className="admin-table">
+                  <thead><tr><th>Email</th><th>Name</th><th>Source</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {subscribersResult.data.subscribers.map((sub) => (
+                      <tr key={sub.id}>
+                        <td>{sub.email}</td>
+                        <td>{sub.name || "—"}</td>
+                        <td>{sub.source}</td>
+                        <td>{labelStatus(sub.status)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
           </section>
           <section className="panel admin-tools">
             <h2>Customer notifications</h2>

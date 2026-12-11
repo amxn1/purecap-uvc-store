@@ -739,6 +739,65 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
       } finally {
         await new Promise((resolve) => bootServer.close(resolve));
       }
+
+      // Signup marketingOptIn permission activates NewsletterSubscriber after OTP and powers admin product updates
+      const optSignup = await apiFetch("/auth/signup", jsonReq("POST", {
+        name: "Opted Subscriber",
+        email: "opted@purecap.test",
+        password: "Password123!",
+        marketingOptIn: true,
+      }));
+      assert.equal(optSignup.status, 202);
+      const optChallenge = (await optSignup.json()).data;
+      const optOtp = capturedOtps.at(-1);
+
+      // Unverified signup must NOT be subscribed yet
+      assert.equal(await NewsletterSubscriber.findOne({ email: "opted@purecap.test" }), null);
+
+      const optVerified = await apiFetch("/auth/verify-otp", jsonReq("POST", {
+        challengeId: optChallenge.challengeId,
+        otp: optOtp,
+      }));
+      assert.equal(optVerified.status, 200);
+      const optSession = (await optVerified.json()).data;
+      assert.equal(optSession.user.marketingOptIn, true);
+      const subDoc = await NewsletterSubscriber.findOne({ email: "opted@purecap.test" }).lean();
+      assert.equal(subDoc.status, "subscribed");
+      assert.equal(subDoc.source, "signup");
+
+      const subsList = await apiFetch("/admin/notifications/subscribers", { headers: adminHeaders });
+      assert.equal(subsList.status, 200);
+      const subsPayload = (await subsList.json()).data;
+      assert.ok(subsPayload.subscribers.some((s) => s.email === "opted@purecap.test"));
+
+      const launchRes = await apiFetch("/admin/notifications/product-updates", jsonReq("POST", {
+        campaignId: "launch-v2",
+        subject: "New PureCap Edition",
+        headline: "Meet the new bottle",
+        message: "New insulated finishes are now in stock.",
+        productSlug: "purecap-one",
+      }, adminHeaders));
+      assert.equal(launchRes.status, 200);
+      assert.equal((await launchRes.json()).data.sent, subsPayload.totalSubscribed);
+
+      // Repeating same campaignId deduplicates cleanly
+      const dupLaunch = await apiFetch("/admin/notifications/product-updates", jsonReq("POST", {
+        campaignId: "launch-v2",
+        subject: "New PureCap Edition",
+        headline: "Meet the new bottle",
+        message: "New insulated finishes are now in stock.",
+      }, adminHeaders));
+      assert.equal(dupLaunch.status, 200);
+      assert.equal((await dupLaunch.json()).data.sent, 0);
+
+      // Account preference PATCH withdraws permission cleanly
+      const optOutRes = await apiFetch("/account", jsonReq("PATCH", {
+        name: "Opted Subscriber",
+        marketingOptIn: false,
+      }, { Authorization: `Bearer ${optSession.accessToken}` }));
+      assert.equal(optOutRes.status, 200);
+      assert.equal((await optOutRes.json()).data.marketingOptIn, false);
+      assert.equal((await NewsletterSubscriber.findOne({ email: "opted@purecap.test" }).lean()).status, "unsubscribed");
     } finally {
       await new Promise((resolve) => payServer.close(resolve));
     }

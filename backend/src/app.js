@@ -84,6 +84,8 @@ function adminRouter(config) {
   router.get("/support", permit("support:read"), crud.listSupport);
   router.post("/support", permit("support:write"), crud.createSupport);
   router.patch("/support/:id", permit("support:write"), validatePathParams, crud.patchSupport);
+  router.get("/notifications/subscribers", requireSuperAdmin, crud.listSubscribers);
+  router.post("/notifications/product-updates", requireSuperAdmin, crud.sendProductUpdate);
   router.post("/notifications/abandoned-carts", requireSuperAdmin, crud.triggerAbandonedCarts);
   router.get("/staff", requireSuperAdmin, crud.listStaff);
   router.post("/staff", requireSuperAdmin, crud.createStaff);

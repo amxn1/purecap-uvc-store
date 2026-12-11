@@ -3,14 +3,14 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, KeyRound, MailCheck, ShieldCheck, UserRound } from "lucide-react";
+import { ArrowLeft, ArrowRight, Eye, EyeOff, KeyRound, MailCheck, ShieldCheck, UserRound } from "lucide-react";
 import { errorMessage, post } from "@/lib/api";
 import { useStore, type Session } from "./store-state";
 
 export type AuthMode = "login" | "signup" | "forgot-password" | "reset-password" | "staff";
 const labels: Record<AuthMode, [string, string]> = {
   login: ["Sign in", "Access orders, addresses and your wishlist."],
-  signup: ["Create an account", "Set up an account and verify your email."],
+  signup: ["Create an account", "Set up your PureCap account and manage bottle updates."],
   "forgot-password": ["Find your account", "Enter your email to request a password reset."],
   "reset-password": ["Reset password", "Use the challenge and reset token from your email."],
   staff: ["Staff sign-in", "Use your authorized PureCap staff account."],
@@ -21,6 +21,8 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
   const [challengeId, setChallengeId] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
   const { setSession } = useStore();
   const router = useRouter();
 
@@ -48,7 +50,11 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
         setMessage("Password updated. Redirecting to sign in…");
         window.setTimeout(() => router.push("/login"), 1200);
       } else {
-        const { data: challenge } = await post<{ challengeId: string }>(`/auth/${mode}`, { email, password, ...(mode === "signup" ? { name: data.get("name") } : {}) });
+        const { data: challenge } = await post<{ challengeId: string }>(`/auth/${mode}`, {
+          email,
+          password,
+          ...(mode === "signup" ? { name: data.get("name"), marketingOptIn } : {}),
+        });
         setChallengeId(challenge.challengeId);
       }
     } catch (error) { setMessage(errorMessage(error)); }
@@ -77,14 +83,49 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
     </div>
     <form className="stack-form" onSubmit={submit}>
       {challengeId ? <label>Verification code<input name="otp" autoComplete="one-time-code" inputMode="numeric" required pattern="[0-9]{6}" maxLength={6} /></label> : <>
-        {mode === "signup" && <label>Name<input name="name" autoComplete="name" maxLength={80} required /></label>}
+        {mode === "signup" && <label>Name<input name="name" autoComplete="name" maxLength={100} required /></label>}
         {mode !== "reset-password" && <label>Email<input type="email" name="email" autoComplete="email" required /></label>}
         {mode === "reset-password" && (hasResetLink
           ? <><input type="hidden" name="challengeId" value={resetChallenge} /><input type="hidden" name="token" value={resetToken} /></>
           : <><label>Challenge ID<input name="challengeId" defaultValue={resetChallenge} required /></label><label>Reset token<input name="token" defaultValue={resetToken} required /></label></>)}
-        {mode !== "forgot-password" && <label>{mode === "reset-password" ? "New password" : "Password"}<input name="password" type="password" minLength={mode === "signup" || mode === "reset-password" ? 8 : undefined} maxLength={72} autoComplete={mode === "signup" || mode === "reset-password" ? "new-password" : "current-password"} required /></label>}
+        {mode !== "forgot-password" && (
+          <label>
+            {mode === "reset-password" ? "New password" : "Password"}
+            <div className="password-field">
+              <input
+                name="password"
+                type={showPassword ? "text" : "password"}
+                minLength={mode === "signup" || mode === "reset-password" ? 8 : undefined}
+                maxLength={72}
+                autoComplete={mode === "signup" || mode === "reset-password" ? "new-password" : "current-password"}
+                required
+              />
+              <button
+                type="button"
+                className="password-toggle"
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                onClick={() => setShowPassword((value) => !value)}
+              >
+                {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+              </button>
+            </div>
+          </label>
+        )}
+        {mode === "signup" && (
+          <label className="consent-checkbox">
+            <input
+              type="checkbox"
+              name="marketingOptIn"
+              checked={marketingOptIn}
+              onChange={(event) => setMarketingOptIn(event.target.checked)}
+            />
+            <span>
+              Send me email updates on new PureCap bottles, restocks, and product launches (optional — unsubscribe anytime).
+            </span>
+          </label>
+        )}
       </>}
-      <button className="button" disabled={busy}>
+      <button className="button" type="submit" disabled={busy}>
         {busy ? "Please wait…" : challengeId ? "Verify code" : mode === "forgot-password" ? "Send reset link" : title}
         <ArrowRight size={17} aria-hidden="true" />
       </button>
@@ -92,6 +133,7 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
       <p className="form-status" role="status">{message}</p>
     </form>
     {mode === "login" && <div className="button-row security-form-links"><Link className="text-link" href="/signup">Create account</Link><Link className="text-link" href="/forgot-password">Forgot password?</Link></div>}
-    {["signup", "forgot-password", "reset-password"].includes(mode) && <Link className="text-link security-form-back" href="/login"><ArrowLeft size={15} aria-hidden="true" />Back to sign in</Link>}
+    {mode === "signup" && <div className="button-row security-form-links"><span className="muted" style={{ fontSize: "14px" }}>Already have an account?</span><Link className="text-link" href="/login">Sign in</Link></div>}
+    {["forgot-password", "reset-password"].includes(mode) && <Link className="text-link security-form-back" href="/login"><ArrowLeft size={15} aria-hidden="true" />Back to sign in</Link>}
   </section>;
 }

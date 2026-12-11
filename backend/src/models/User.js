@@ -15,6 +15,8 @@ const userSchema = new Schema({
   permissions: [{ type: String, trim: true, maxlength: 100 }],
   verifiedAt: { type: Date, default: null },
   blockedAt: { type: Date, default: null },
+  marketingOptIn: { type: Boolean, default: false },
+  marketingOptInAt: { type: Date, default: null },
   addresses: [addressSchema],
   wishlist: [objectId('Variant')],
 }, { timestamps: true })

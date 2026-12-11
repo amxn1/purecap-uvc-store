@@ -86,17 +86,18 @@ export function AccountPanel({ section = "orders", orderId }: { section?: Sectio
     if (!customer) return;
     const fields = new FormData(event.currentTarget);
     const name = String(fields.get("name") || "").trim();
+    const marketingOptIn = fields.get("marketingOptIn") === "on";
     setWorking(true);
     setMessage("");
     try {
       const { data: updatedUser } = await api<Profile>("/account", {
         method: "PATCH",
         token: customer.accessToken,
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({ name, marketingOptIn }),
       });
       setSession("customer", { ...customer, user: updatedUser });
       setRevision((value) => value + 1);
-      setMessage("Profile updated.");
+      setMessage("Profile and notification preferences updated.");
     } catch (error) {
       setMessage(errorMessage(error));
     } finally {
@@ -190,10 +191,14 @@ export function AccountPanel({ section = "orders", orderId }: { section?: Sectio
           <button type="button" className="text-link bare" disabled={working} onClick={() => change("DELETE", `/account/wishlist/${encodeURIComponent(item.variantId)}`, undefined, "Removed from wishlist.")}>Remove</button>
         </li>)}</ul> : <p className="muted">Your wishlist is empty. <Link className="text-link" href="/shop">Browse bottles</Link></p>)}
         {section === "profile" && (
-          <form key={profileData.name} className="stack-form" style={{ maxWidth: "460px" }} onSubmit={saveProfile}>
+          <form key={`${profileData.name}-${Boolean(profileData.marketingOptIn)}`} className="stack-form" style={{ maxWidth: "460px" }} onSubmit={saveProfile}>
             <label>Email<input type="email" value={profileData.email} disabled /></label>
             <label>Full name<input name="name" defaultValue={profileData.name} autoComplete="name" minLength={1} maxLength={100} required /></label>
-            <button className="button" disabled={working}>{working ? "Saving…" : "Save profile"}</button>
+            <label className="consent-checkbox">
+              <input type="checkbox" name="marketingOptIn" defaultChecked={Boolean(profileData.marketingOptIn)} />
+              <span>Send me email updates on new PureCap bottles, restocks, and launches.</span>
+            </label>
+            <button className="button" disabled={working}>{working ? "Saving…" : "Save preferences"}</button>
           </form>
         )}
       </section>

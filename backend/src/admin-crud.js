@@ -3,12 +3,13 @@ import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { recordAudit } from "./audit.js";
-import { ApiError, objectId, send } from "./http.js";
+import { ApiError, objectId, send, slug } from "./http.js";
 import {
   AuditEvent,
   Coupon,
   HomepageContent,
   Inventory,
+  NewsletterSubscriber,
   Order,
   Product,
   RefreshSession,
@@ -18,7 +19,7 @@ import {
   User,
   Variant,
 } from "./models/index.js";
-import { dispatchAbandonedCartReminders } from "./notifications.js";
+import { dispatchAbandonedCartReminders, dispatchProductUpdateCampaign } from "./notifications.js";
 
 function assertDbReady() {
   if (mongoose.connection.readyState !== 1) {
@@ -589,6 +590,45 @@ export function adminCrudHandlers(config) {
       const summary = await dispatchAbandonedCartReminders(config, { olderThanHours });
       await recordAudit(req, { action: "notifications.abandoned_carts", targetType: "NotificationJob", targetId: "batch", metadata: summary });
       return send(res, summary);
+    },
+    async listSubscribers(_req, res) {
+      assertDbReady();
+      const [totalSubscribed, totalUnsubscribed, rows] = await Promise.all([
+        NewsletterSubscriber.countDocuments({ status: "subscribed" }),
+        NewsletterSubscriber.countDocuments({ status: "unsubscribed" }),
+        NewsletterSubscriber.find({}).sort({ updatedAt: -1 }).limit(100).lean(),
+      ]);
+      return send(res, {
+        totalSubscribed,
+        totalUnsubscribed,
+        subscribers: rows.map((row) => ({
+          id: String(row._id),
+          email: row.email,
+          name: row.name,
+          source: row.source || "footer",
+          status: row.status,
+          subscribedAt: row.subscribedAt,
+        })),
+      });
+    },
+    async sendProductUpdate(req, res) {
+      assertDbReady();
+      const input = z.object({
+        subject: z.string().trim().min(3).max(140),
+        headline: z.string().trim().min(3).max(160),
+        message: z.string().trim().min(10).max(2000),
+        productSlug: slug.optional(),
+        campaignId: z.string().trim().min(1).max(60).regex(/^[a-zA-Z0-9_-]+$/).optional(),
+      }).strict().parse(req.body || {});
+      const campaignId = input.campaignId || `update-${Date.now().toString(36)}`;
+      const summary = await dispatchProductUpdateCampaign(config, { ...input, campaignId });
+      await recordAudit(req, {
+        action: "notifications.product_update",
+        targetType: "NotificationJob",
+        targetId: campaignId,
+        metadata: { subject: input.subject, productSlug: input.productSlug, ...summary },
+      });
+      return send(res, { campaignId, ...summary });
     },
   };
 }

@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { api, post } from "@/lib/api";
 
-export type Session = { accessToken: string; user: { id: string; email: string; name: string; role: string; permissions?: string[] } };
+export type Session = { accessToken: string; user: { id: string; email: string; name: string; role: string; marketingOptIn?: boolean; permissions?: string[] } };
 export type CartLine = {
   variantId: string; slug: string; title: string; color: string; colorCode: string;
   capacityMl: number; pricePaise: number; currency: string; quantity: number; limit: number; isDemo?: boolean;

@@ -5,7 +5,7 @@ const notificationJobSchema = new Schema({
   dedupeKey: { type: String, required: true, unique: true, trim: true, maxlength: 160 },
   kind: {
     type: String,
-    enum: ['order_confirmation', 'order_shipped', 'order_delivered', 'abandoned_cart'],
+    enum: ['order_confirmation', 'order_shipped', 'order_delivered', 'abandoned_cart', 'product_update'],
     required: true,
   },
   orderId: objectId('Order'),

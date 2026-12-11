@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import mongoose from "mongoose";
 import { deliveryReady, sendMail } from "./mail.js";
 import { Cart, NewsletterSubscriber, NotificationJob, Order, User } from "./models/index.js";
@@ -199,4 +200,100 @@ export async function dispatchAbandonedCartReminders(config, { olderThanHours = 
   }
 
   return { processed: carts.length, sent, skipped };
+}
+
+function signUnsubscribeUrl(config, email) {
+  if (!config.challengeSecret) return `${config.frontendOrigin}/unsubscribe`;
+  const payload = Buffer.from(
+    JSON.stringify({
+      email,
+      purpose: "newsletter-unsubscribe",
+      exp: Date.now() + 90 * 24 * 60 * 60 * 1000,
+    }),
+  ).toString("base64url");
+  const sig = createHmac("sha256", config.challengeSecret).update(payload).digest("base64url");
+  return `${config.frontendOrigin}/unsubscribe?token=${encodeURIComponent(`${payload}.${sig}`)}`;
+}
+
+/**
+ * Send product launch or restock emails strictly to opted-in subscribers with a signed 1-click unsubscribe link.
+ */
+export async function dispatchProductUpdateCampaign(
+  config,
+  { campaignId, subject, headline, message, productSlug, limit = 500 },
+) {
+  if (mongoose.connection.readyState !== 1) return { processed: 0, sent: 0, skipped: 0 };
+  const subscribers = await NewsletterSubscriber.find({ status: "subscribed" })
+    .sort({ subscribedAt: -1 })
+    .limit(limit)
+    .lean();
+
+  const ctaUrl = productSlug ? `${config.frontendOrigin}/products/${encodeURIComponent(productSlug)}` : `${config.frontendOrigin}/shop`;
+  const messageParagraphs = String(message || "")
+    .split(/\r?\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => `<p style="margin:0 0 12px;color:#4b6157;line-height:1.6;">${escapeHtml(line)}</p>`)
+    .join("");
+
+  let sent = 0;
+  let skipped = 0;
+
+  for (const subscriber of subscribers) {
+    if (!isDeliverableAddress(subscriber.email)) {
+      skipped += 1;
+      continue;
+    }
+
+    const dedupeKey = `product_update:${campaignId}:${subscriber.email}`.slice(0, 160);
+    let job;
+    try {
+      job = await NotificationJob.create({
+        dedupeKey,
+        kind: "product_update",
+        recipientEmail: subscriber.email,
+        status: "pending",
+      });
+    } catch (error) {
+      if (error?.code === 11000) continue;
+      throw error;
+    }
+
+    if (!deliveryReady(config)) {
+      job.status = "skipped";
+      job.lastError = "Email delivery is not configured.";
+      await job.save();
+      skipped += 1;
+      continue;
+    }
+
+    const unsubscribeUrl = signUnsubscribeUrl(config, subscriber.email);
+    const greeting = subscriber.name ? `Hi ${subscriber.name},` : "Hello from PureCap,";
+    try {
+      job.attempts += 1;
+      await sendMail(config, {
+        to: subscriber.email,
+        subject,
+        text: `${headline}\n\n${greeting}\n\n${message}\n\nExplore: ${ctaUrl}\nUnsubscribe: ${unsubscribeUrl}`,
+        html: `<div style="font-family:Poppins,system-ui,sans-serif;max-width:540px;margin:0 auto;padding:24px;color:#172a22;">
+          <h2 style="margin:0 0 12px;">${escapeHtml(headline)}</h2>
+          <p style="margin:0 0 12px;color:#172a22;">${escapeHtml(greeting)}</p>
+          ${messageParagraphs}
+          <p style="margin:20px 0;"><a href="${ctaUrl}" style="display:inline-block;padding:12px 22px;border-radius:999px;background:#1f3c2f;color:#ffffff;text-decoration:none;font-weight:600;">Explore PureCap</a></p>
+          <p style="margin:20px 0 0;font-size:12px;color:#6c7d75;">You received this because you opted in to PureCap product updates. <a href="${unsubscribeUrl}" style="color:#1f3c2f;">Unsubscribe anytime</a>.</p>
+        </div>`,
+      });
+      job.status = "sent";
+      job.sentAt = new Date();
+      await job.save();
+      sent += 1;
+    } catch (error) {
+      job.status = "failed";
+      job.lastError = String(error?.message || "Delivery failed").slice(0, 500);
+      await job.save();
+      skipped += 1;
+    }
+  }
+
+  return { processed: subscribers.length, sent, skipped };
 }
