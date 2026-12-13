@@ -58,8 +58,16 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
       assert.match(text, /Close Cap/);
       assert.match(text, /href="\/products\/purecap-one"/);
       assert.match(text, /aria-label="Bottle colors"/);
-      for (const asset of ["orchard", "mobile", "pedestal", "care", "bottle"]) {
-        const image = await fetch(site + "/images/avocado-" + asset + ".webp");
+      const assets = ["avocado-bottle"];
+      for (const fruit of ["avocado", "blueberry", "lemon", "strawberry"]) {
+        for (const scene of ["orchard", "mobile", "pedestal", "care"]) {
+          const asset = fruit + "-" + scene;
+          assert.ok(text.includes("/images/" + asset + ".webp"), asset);
+          assets.push(asset);
+        }
+      }
+      for (const asset of assets) {
+        const image = await fetch(site + "/images/" + asset + ".webp");
         assert.equal(image.status, 200, asset);
         assert.equal(image.headers.get("content-type"), "image/webp");
         await image.arrayBuffer();

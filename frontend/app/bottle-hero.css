@@ -65,21 +65,22 @@
   box-shadow: 0 3px 10px #26381b10;
 }
 .pc-scene + .pc-scene { margin-top: var(--edge); }
-.pc-photo {
+.pc-photos, .pc-corners {
   position: absolute;
   z-index: -2;
+  inset: 0;
+  pointer-events: none;
+}
+.pc-photo, .pc-corners { opacity: 0; transition: opacity var(--pc-fade); }
+.pc-photo {
+  position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  pointer-events: none;
-  filter: var(--pc-fruit-filter);
-  transition: filter var(--pc-fade), opacity var(--pc-fade);
 }
-.pc-hero .pc-photo { object-fit: fill; }
-/* Layer a little of the model's brightness underneath the photograph too.
-   This lets neutral finishes like charcoal and beige remain distinct. */
-.pc-photo { opacity: .89; }
+.pc-photo[data-active=true] { opacity: .94; }
+.pc-corners[data-active=true] { opacity: 1; }
 /* Preserve the photo's light and shadows while tinting its studio backdrop. */
 .pc-scene:not(.pc-finishes)::after {
   content: "";
@@ -89,7 +90,7 @@
   pointer-events: none;
   mix-blend-mode: color;
   background-color: var(--pc-tone);
-  opacity: .84;
+  opacity: .52;
   transition: background-color var(--pc-fade);
 }
 .pc-hero::after {
@@ -184,7 +185,7 @@
 .pc-details li, .pc-install { display: flex; align-items: center; gap: .9em; }
 .pc-details li svg { border-radius: 50%; border: 1px solid #ffffff70; width: 2.75em; height: 2.75em; padding: .6em; }
 .pc-finishes { flex-direction: column; justify-content: center; padding: max(90px, 13svh) 0 6svh; text-align: center; }
-.pc-finishes::before, .pc-finishes::after {
+.pc-corners::before, .pc-corners::after {
   content: "";
   position: absolute;
   bottom: -6%;
@@ -192,11 +193,11 @@
   width: 24%;
   height: 37%;
   z-index: -1;
-  background: url("/images/avocado-orchard.webp") left bottom / 650% auto no-repeat;
+  background: var(--corner-image) left bottom / 650% auto no-repeat;
   mask-image: radial-gradient(ellipse at bottom left, black 35%, transparent 74%);
   filter: blur(6px);
 }
-.pc-finishes::after { left: auto; right: -2%; transform: scaleX(-1); }
+.pc-corners::after { left: auto; right: -2%; transform: scaleX(-1); }
 .pc-picker { display: flex; align-items: center; justify-content: center; width: 97%; position: relative; margin: 2.6svh 0 5svh; }
 .pc-options { display: flex; flex-wrap: wrap; justify-content: center; width: 85%; gap: 1.5vw; }
 .pc-options button {
@@ -244,7 +245,7 @@
 @media (max-aspect-ratio: 5/4) {
   .pc-intro .pc-photo, .pc-details .pc-photo { object-fit: fill; }
 }
-@media (max-width: 780px) {
+@media (max-width: 860px) {
   .pc-header { grid-template-columns: 1fr auto; padding: 12px 5% 0; font-size: 14px; }
   .pc-logo { font-size: 17px; }
   .pc-header nav { grid-area: 2 / 1 / 3 / 3; justify-content: space-between; gap: 4px; font-size: 12px; }
@@ -271,11 +272,12 @@
     align-items: stretch;
     background-color: color-mix(in srgb, var(--pc-tone) 78%, #a6ad9c);
   }
-  .pc-intro .pc-photo, .pc-details .pc-photo {
+  .pc-intro .pc-photos, .pc-details .pc-photos {
     order: 2;
     position: relative;
     width: 142%;
-    height: auto;
+    aspect-ratio: 16 / 9;
+    flex-shrink: 0;
     margin: -3% 0 0 -42%;
     mask-image: linear-gradient(transparent, #000 14%);
   }
@@ -289,7 +291,7 @@
   .pc-options button { width: 47%; padding: 1svh 4px; gap: .4em; font-size: clamp(11px, 3.1vw, 16px); }
   .pc-options .pc-sample { height: min(44vw, 21svh); }
   .pc-footer { gap: 1.4em; }
-  .pc-finishes::before, .pc-finishes::after { background-size: auto 200%; }
+  .pc-corners::before, .pc-corners::after { background-size: auto 200%; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
   .pc-scene { min-height: 440px; }

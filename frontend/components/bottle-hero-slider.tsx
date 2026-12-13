@@ -9,11 +9,37 @@ import { InstallAppButton } from "./pwa-install";
 import { useStore } from "./store-state";
 
 const editions = [
-  { name: "One", color: "#89977d", fruitFilter: "none", copy: "An insulated steel bottle for everyday refills, with a rechargeable UV-C cap." },
-  { name: "Pro", color: "#567289", fruitFilter: "hue-rotate(54deg) saturate(.86)", copy: "A 750 mL steel bottle for longer days away from home." },
-  { name: "Mini", color: "#dcb457", fruitFilter: "hue-rotate(-52deg) saturate(1.18) brightness(1.04)", copy: "A compact 350 mL bottle that fits in your everyday bag." },
-  { name: "Go", color: "#ae737d", fruitFilter: "hue-rotate(108deg) saturate(.88)", copy: "A slim 500 mL bottle for the commute and the gym." },
-];
+  { name: "One", color: "#89977d", fruit: "avocado", copy: "An insulated steel bottle for everyday refills, with a rechargeable UV-C cap." },
+  { name: "Pro", color: "#567289", fruit: "blueberry", copy: "A 750 mL steel bottle for longer days away from home." },
+  { name: "Mini", color: "#dcb457", fruit: "lemon", copy: "A compact 350 mL bottle that fits in your everyday bag." },
+  { name: "Go", color: "#ae737d", fruit: "strawberry", copy: "A slim 500 mL bottle for the commute and the gym." },
+] as const;
+
+type Fruit = typeof editions[number]["fruit"];
+
+function finishFruit(name: string, fallback: Fruit): Fruit {
+  if (/blue|slate/i.test(name)) return "blueberry";
+  if (/yellow|gold/i.test(name)) return "lemon";
+  if (/rose|pink|red/i.test(name)) return "strawberry";
+  if (/green|mint/i.test(name)) return "avocado";
+  return fallback;
+}
+
+function StudioPhoto({ fruit, scene }: { fruit: Fruit; scene: "orchard" | "pedestal" | "care" }) {
+  const hero = scene === "orchard";
+  return (
+    <div className="pc-photos" aria-hidden="true">
+      {editions.map(({ fruit: name }) => (
+        <picture key={name}>
+          {hero && <source media="(max-aspect-ratio: 4/5)" srcSet={`/images/${name}-mobile.webp`} />}
+          <img className="pc-photo" data-active={name === fruit} alt=""
+            src={`/images/${name}-${scene}.webp`} loading={hero ? "eager" : "lazy"}
+            fetchPriority={name !== fruit ? "low" : hero ? "high" : "auto"} />
+        </picture>
+      ))}
+    </div>
+  );
+}
 
 // These finishes are visual concepts only. Purchase links use published catalogue variants.
 const previews = [
@@ -64,6 +90,7 @@ export function BottleHeroSlider({ initialProducts, homeContent }: { initialProd
   ) : previews;
   const selected = finish !== null && colors[finish] ? finish : 0;
   const color = !live && finish === null ? model.color : colors[selected].colorCode;
+  const fruit = !live && finish === null ? model.fruit : finishFruit(colors[selected].color, model.fruit);
   const variant = live ? product.variants.find((v) => v.colorCode === color) : undefined;
   const href = product ? "/products/" + model.slug + (variant ? "?variant=" + encodeURIComponent(variant.id) : "") : "/shop";
   const quote = cms?.testimonials?.find((item) => item.quote?.trim() && item.author?.trim());
@@ -96,7 +123,7 @@ export function BottleHeroSlider({ initialProducts, homeContent }: { initialProd
   }
 
   return (
-    <div className="pc-studio" style={{ "--pc-finish": color, "--pc-direction": direction, "--pc-fruit-filter": model.fruitFilter } as CSSProperties}>
+    <div className="pc-studio" style={{ "--pc-finish": color, "--pc-direction": direction } as CSSProperties}>
       <header className="pc-header">
         <Link className="pc-logo" href="/shop" aria-label="PureCap shop">PureCap</Link>
         <nav aria-label="Bottle models" onKeyDown={(event) => {
@@ -133,10 +160,7 @@ export function BottleHeroSlider({ initialProducts, homeContent }: { initialProd
           touch.current = null;
           if (Math.abs(dx) > Math.max(55, Math.abs(dy) * 1.5)) showModel(index + (dx > 0 ? -1 : 1));
         }}>
-        <picture>
-          <source media="(max-aspect-ratio: 4/5)" srcSet="/images/avocado-mobile.webp" />
-          <img className="pc-photo" src="/images/avocado-orchard.webp" alt="" fetchPriority="high" />
-        </picture>
+        <StudioPhoto fruit={fruit} scene="orchard" />
         <h1 aria-live="polite" aria-atomic="true">
           {previous !== null && <span className="pc-leaving" aria-hidden key={"old-" + previous}
             onAnimationEnd={() => setPrevious(null)}>PureCap {models[previous].name}</span>}
@@ -152,7 +176,7 @@ export function BottleHeroSlider({ initialProducts, homeContent }: { initialProd
       </section>
 
       <section className="pc-scene pc-intro">
-        <img className="pc-photo" src="/images/avocado-pedestal.webp" alt="" loading="lazy" />
+        <StudioPhoto fruit={fruit} scene="pedestal" />
         <div className="pc-copy">
           <p>{cms?.hero?.title?.trim() || "Stay Fresh. Stay Pure."}</p>
           <h2>PureCap<br />{model.name}</h2>
@@ -162,7 +186,7 @@ export function BottleHeroSlider({ initialProducts, homeContent }: { initialProd
       </section>
 
       <section className="pc-scene pc-details">
-        <img className="pc-photo" src="/images/avocado-care.webp" alt="" loading="lazy" />
+        <StudioPhoto fruit={fruit} scene="care" />
         <div className="pc-copy">
           <p>Made for daily refills.</p>
           <h2>{title}</h2>
@@ -176,6 +200,10 @@ export function BottleHeroSlider({ initialProducts, homeContent }: { initialProd
       </section>
 
       <section className="pc-scene pc-finishes">
+        {editions.map(({ fruit: name }) => (
+          <div key={name} className="pc-corners" data-active={name === fruit} aria-hidden="true"
+            style={{ "--corner-image": `url(/images/${name}-orchard.webp)` } as CSSProperties} />
+        ))}
         <p>{live ? "Choose Your Color" : "Preview Your Color"}</p>
         <h2>{title}</h2>
         <div className="pc-picker">
