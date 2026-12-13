@@ -1,3 +1,4 @@
+import { releaseExpiredReservations } from "./reservations.js";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { ApiError, send } from "./http.js";
@@ -33,6 +34,7 @@ export function analyticsHandlers(config) {
       throw new ApiError(503, "SERVICE_UNAVAILABLE", "MongoDB is not connected.");
     }
     const { start, end } = range(query);
+    await releaseExpiredReservations();
     const orders = { createdAt: { $gte: start, $lt: end }, ...(config.production ? { isDevelopmentFixture: false } : {}) };
     const collected = {
       isDevelopmentFixture: false,

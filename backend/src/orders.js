@@ -80,6 +80,7 @@ function orderView(order, options = {}) {
       refunds: refunds.map((r) => ({
         id: String(r._id),
         providerRefundId: r.providerRefundId,
+        ...(order.pendingRefundPaise && r.status === "pending" && !r.providerRefundId ? { retryKey: r.idempotencyKey } : {}),
         amountPaise: r.amountPaise,
         status: r.status,
         reason: r.reason,
@@ -120,6 +121,16 @@ async function orderDetails(filter, staff, res) {
   return send(res, orderView(order, { shipments, paymentAttempts, refunds, staff }));
 }
 
+// Only explicit development fixtures may bypass payment and stock requirements.
+function fulfillmentFilter(config) {
+  const paid = {
+    paymentStatus: { $in: ["paid", "partially_refunded"] },
+    pendingRefundPaise: { $in: [null, 0] },
+    $expr: { $lt: [{ $ifNull: ["$refundedPaise", 0] }, "$totalPaise"] },
+  };
+  return config.production ? paid : { $or: [paid, { isDevelopmentFixture: true }] };
+}
+
 export function orderHandlers(config) {
   return {
     customerOrders(req, res) {
@@ -154,10 +165,10 @@ export function orderHandlers(config) {
       const filter = { _id: req.params.id, ...(config.production ? { isDevelopmentFixture: false } : {}) };
       const existing = await Order.findOne(filter).select("_id").lean();
       if (!existing) throw orderMissing();
-      const order = await Order.findOneAndUpdate({ ...filter, fulfillmentStatus: "pending" },
+      const order = await Order.findOneAndUpdate({ ...filter, ...fulfillmentFilter(config), fulfillmentStatus: "pending" },
         { $set: { fulfillmentStatus: status }, $push: { statusHistory: { status, note, actorId: req.user._id } } },
-        { new: true, runValidators: true });
-      if (!order) throw conflict("Only pending orders can move to processing.");
+        { returnDocument: "after", runValidators: true });
+      if (!order) throw conflict("Processing requires a pending order with captured payment and no outstanding refund.");
       await recordAudit(req, { action: "order.processing", targetType: "Order", targetId: order._id, metadata: { reference: order.reference, note } });
       return send(res, orderView(order, { staff: true }));
     },
@@ -165,10 +176,23 @@ export function orderHandlers(config) {
       assertDbReady();
       const { note, ...tracking } = shipmentInput.parse(req.body);
       const { order, shipment } = await mongoose.connection.transaction(async (session) => {
-        const order = await Order.findOne({ _id: req.params.id, ...(config.production ? { isDevelopmentFixture: false } : {}) }).session(session);
+        const filter = { _id: req.params.id, ...(config.production ? { isDevelopmentFixture: false } : {}) };
+        const order = await Order.findOne(filter).session(session);
         if (!order) throw orderMissing();
         if (order.fulfillmentStatus !== "processing") throw conflict("The order must be processing.");
         const allocations = allocationList(order);
+        if (!order.isDevelopmentFixture) {
+          if (!await Order.exists({ ...filter, ...fulfillmentFilter(config) }).session(session)) {
+            throw conflict("Shipment requires captured payment and no outstanding refund.");
+          }
+          const remaining = new Map(order.items.map((line) => [String(line._id), line.quantity]));
+          for (const allocation of allocations) {
+            const id = String(allocation.lineId);
+            if (!remaining.has(id)) throw conflict("Invalid order allocation.");
+            remaining.set(id, remaining.get(id) - allocation.quantity);
+          }
+          if ([...remaining.values()].some((qty) => qty !== 0)) throw conflict("Order allocation is incomplete.");
+        }
         const inventoryIds = allocations.map((allocation) => String(allocation.inventoryId));
         if (inventoryIds.length > 0) {
           const availableLots = await Inventory.countDocuments({ _id: { $in: inventoryIds }, status: "available" }).session(session);
@@ -177,14 +201,16 @@ export function orderHandlers(config) {
         const at = new Date();
         const actorId = req.user._id;
         for (const alloc of allocations) {
-          await Inventory.updateOne(
-            { _id: alloc.inventoryId, reserved: { $gte: alloc.quantity }, onHand: { $gte: alloc.quantity } },
+          const line = order.items.id(alloc.lineId);
+          const result = await Inventory.updateOne(
+            { _id: alloc.inventoryId, variantId: line?.variantId, kind: "sellable", status: "available", reserved: { $gte: alloc.quantity }, onHand: { $gte: alloc.quantity } },
             {
               $inc: { onHand: -alloc.quantity, reserved: -alloc.quantity },
               $push: { movements: { actorId, orderId: order._id, kind: "ship", quantity: -alloc.quantity, reason: "Order shipped" } },
             },
             { session },
           );
+          if (!result.modifiedCount) throw conflict("Allocated stock is unavailable.");
         }
         const event = { status: "shipped", at, note, actorId };
         order.fulfillmentStatus = "shipped";

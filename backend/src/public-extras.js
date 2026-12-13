@@ -88,7 +88,7 @@ export function publicExtrasHandlers(config) {
       await NewsletterSubscriber.findOneAndUpdate(
         { email },
         { $set: { status: "subscribed", subscribedAt: new Date(), unsubscribedAt: null } },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: "after" }
       );
       return send(res, { subscribed: true, email }, { status: 201 });
     },

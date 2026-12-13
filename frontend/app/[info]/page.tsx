@@ -17,15 +17,15 @@ const articles: Record<string, Article> = {
     sections: [
       [
         "Built for everyday Indian refills",
-        "Even when you fill a reusable bottle from clean office dispensers or home RO water, damp caps and silicone seals develop stale odor and biofilm within days. PureCap was engineered in Bengaluru to keep already potable water fresh at every refill without requiring an app, fragile screen, or ₹18,000 import price tag.",
+        "PureCap is a bottle concept for everyday refills with already potable plain water. The design pairs an insulated steel body with a removable gasket that you can wash separately.",
       ],
       [
         "Closed-cap UV-C safety engineering",
-        "PureCap uses a recessed 265–275 nm UV-C emitter inside the screw cap paired with an optical closure interlock. A manual one-touch cycle only engages once the cap is completely seated onto the insulated stainless-steel body, eliminating accidental exposure during daily commuting, desk work, and gym use.",
+        "The proposed cycle is intended for use only with the cap fully closed. Testing of the finished cap and its shutoff system is still required.",
       ],
       [
         "Designed to wash and repair",
-        "Electronic water bottles often become e-waste the moment a seal wears down or a cap fails. Every PureCap bottle uses a removable food-grade silicone gasket you can pop out for thorough hand-washing, plus modular replacement caps and gaskets sold as individual service spares.",
+        "The design includes a removable silicone gasket and a replaceable cap. Contact support for compatible parts and availability.",
       ],
     ],
   },
@@ -49,30 +49,30 @@ const articles: Record<string, Article> = {
   },
   "how-it-works": {
     title: "How the PureCap UV-C cycle works",
-    description: "A manual three-step closed-cap UV-C hygiene cycle for water you already trust.",
+    description: "A manual three-step closed-cap UV-C cycle for water you already trust.",
     sections: [
       ["Fill", "Use cool or room-temperature plain drinking water from an already potable source such as home RO or filtered office water."],
-      ["Close and start", "Thread and seat the UV-C cap completely onto the stainless-steel body, then press once to start the manual 265–275 nm cycle protected by an optical closure interlock."],
-      ["Carry and wash", "Keep water cold for 12+ hours on the move, pop out the removable food-grade silicone gasket to wash regularly, and dry the USB-C port completely before recharging."],
+      ["Close and start", "The design calls for a manual cycle with the cap fully seated. Follow the instructions for your specific model."],
+      ["Carry and wash", "Remove the silicone gasket for regular washing. Dry the USB-C port completely before recharging."],
     ],
   },
   care: {
     title: "Care and cleaning",
     description: "Keep the insulated steel body, removable gasket, and rechargeable UV-C cap clean and safe.",
     sections: [
-      ["Steel body and gasket", "Hand-wash the vacuum-insulated stainless-steel body and pop-out food-grade silicone gasket regularly with mild soap and warm water, then allow both to air dry."],
+      ["Steel body and gasket", "Hand-wash the vacuum-insulated stainless-steel body and pop-out silicone gasket regularly with mild soap and warm water, then allow both to air dry."],
       ["Rechargeable UV-C cap", "Wipe the UV-C cap exterior cleanly with a damp cloth, keep the quartz lens free of residue, and dry the USB-C charging port completely before plugging in a cable."],
       ["Replacement parts", "Always check your bottle capacity and SKU before ordering a replacement UV-C cap or silicone gasket so seals fit securely."],
     ],
   },
   help: {
     title: "Help & frequently asked questions",
-    description: "Answers on potable water use, optical UV-C safety, India shipping, warranty, and order tracking.",
+    description: "Answers on potable water use, closed-cap use, India shipping, warranty, and order tracking.",
     sections: [
       ["Where can I use the PureCap bottle?", "PureCap is designed for already potable plain drinking water—such as home RO, office dispensers, gym filters, and bottled water—at work, commutes, and travel. Continue regular washing."],
-      ["Is the UV-C light safe around eyes and skin?", "Yes. PureCap uses a manual closed-cap design with a physical and optical closure interlock, so the 265–275 nm UV-C cycle will not run unless the cap is sealed completely onto the steel bottle."],
+      ["Is the UV-C light safe around eyes and skin?", "Keep the cap closed throughout the cycle. Safety testing of the finished design is pending. Never operate an open or damaged cap."],
       ["How do I track a shipment or order?", "Open the order tracking page at /track and enter your order reference and checkout email to receive a secure tracking link, or sign in to /account to view live carrier tracking."],
-      ["Are replacement caps and gaskets available?", "Yes. Unlike sealed smart bottles, PureCap uses a hand-removable silicone gasket and supports affordable modular spare caps and replacement gaskets to keep your bottle in service for years."],
+      ["Are replacement caps and gaskets available?", "Contact support with your model and capacity to check compatible replacement parts and availability."],
     ],
   },
   "shipping-returns": {

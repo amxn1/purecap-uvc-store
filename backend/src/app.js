@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express, { Router } from "express";
@@ -53,7 +54,7 @@ function adminRouter(config) {
   router.patch("/orders/:id/status", permit("orders:write"), validatePathParams, orders.processing);
   router.post("/orders/:id/shipments", permit("shipments:write"), validatePathParams, orders.ship);
   router.patch("/shipments/:id", permit("shipments:write"), validatePathParams, orders.deliver);
-  router.post("/orders/:id/refunds", permit("refunds:write"), validatePathParams, payments.refundOrder);
+  router.post("/orders/:id/refunds", permit("refunds:write"), makeLimiter(20), validatePathParams, payments.refundOrder);
   router.get("/products", permit("catalog:read"), catalog.adminList);
   router.get("/products/:id", permit("catalog:read"), validatePathParams, catalog.adminGet);
   router.post("/products", permit("catalog:write"), catalog.adminCreate);
@@ -98,12 +99,26 @@ export function createApp(config = getConfig()) {
   const app = express();
   app.disable("x-powered-by");
   if (config.trustProxyHops) app.set("trust proxy", config.trustProxyHops);
-  app.use(requestId, requestLogger, helmet(), cors({
+  app.use(requestId, requestLogger, helmet(), (req, res, next) => {
+    res.set("Cache-Control", "private, no-store");
+    const origin = req.get("Origin");
+    if (origin && !["GET", "HEAD", "OPTIONS"].includes(req.method) &&
+        !config.frontendOrigins.includes(origin) && !req.path.startsWith("/api/webhooks/")) {
+      return next(new ApiError(403, "ORIGIN_NOT_ALLOWED", "Request origin is not allowed."));
+    }
+    next();
+  }, cors({
     origin: config.frontendOrigins?.length ? config.frontendOrigins : config.frontendOrigin,
     credentials: true
-  }), express.json({
+  }));
+  // Reject excessive traffic before parsing or connecting to MongoDB.
+  app.use("/api", makeLimiter(600, 60_000));
+  app.use(express.json({
     limit: "64kb",
-    verify: (req, _res, buf) => { req.rawBody = buf; }
+    inflate: false,
+    verify: (req, _res, buf) => {
+      if (req.originalUrl.toLowerCase().startsWith("/api/webhooks/")) req.rawBody = buf;
+    }
   }), cookieParser());
 
   const router = Router();
@@ -131,11 +146,23 @@ export function createApp(config = getConfig()) {
   const customer = requireRole(config, "customer");
   const maybeCustomer = optionalCustomer(config);
   router.get("/health", (_req, res) => send(res, { status: "ok" }));
-  router.get("/health/ready", (_req, res) => send(res, {
-    status: "ok",
-    uptimeSeconds: Math.floor(process.uptime()),
-    catalogMode: config.mongoUri ? "mongodb" : config.allowDemoCatalog ? "demo" : "unavailable"
-  }));
+  router.get("/health/ready", async (_req, res) => {
+    let catalogMode = config.allowDemoCatalog && !config.mongoUri ? "demo" : "unavailable";
+    if (config.mongoUri && mongoose.connection.readyState === 1) {
+      try {
+        await mongoose.connection.db.command({ ping: 1 }, { timeoutMS: 2000 });
+        catalogMode = "mongodb";
+      } catch {
+        // Liveness stays independent of database availability.
+      }
+    }
+    const ready = catalogMode !== "unavailable";
+    return send(res, {
+      status: ready ? "ok" : "unavailable",
+      uptimeSeconds: Math.floor(process.uptime()),
+      catalogMode,
+    }, { status: ready ? 200 : 503 });
+  });
   const quoteLimiter = makeLimiter(120);
   const checkoutLimiter = makeLimiter(40);
   const trackingLimiter = makeLimiter(30);
@@ -146,7 +173,7 @@ export function createApp(config = getConfig()) {
   router.get("/content/home", catalog.home);
   router.post("/checkout/quote", quoteLimiter, catalog.quote);
   router.post("/checkout/session", checkoutLimiter, maybeCustomer, payments.createSession);
-  router.post("/checkout/verify", checkoutLimiter, payments.verifyPayment);
+  router.post("/checkout/verify", makeLimiter(80), payments.verifyPayment);
   router.post("/webhooks/payments/:provider", payments.webhook);
   router.post("/orders/track/request", trackingLimiter, extras.requestTracking);
   router.get("/orders/track/:token", trackingLimiter, extras.trackByToken);

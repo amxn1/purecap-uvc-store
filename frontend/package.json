@@ -2,13 +2,17 @@
   "name": "purecap-storefront",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "test": "node --experimental-strip-types --test test/store.test.mjs",
+    "test:smoke": "node --test test/store.smoke.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource/poppins": "^5.3.1",
     "gsap": "^3.15.1",
     "lucide-react": "^0.468.0",
     "next": "^16.2.0",

@@ -102,7 +102,7 @@ export function customerCommerce(config) {
   router.post("/account/addresses", customer, async (req, res) => {
     const address = addressSchema.parse(req.body);
     const user = await User.findOneAndUpdate({ _id: req.user._id, "addresses.9": { $exists: false } },
-      { $push: { addresses: address } }, { new: true, runValidators: true });
+      { $push: { addresses: address } }, { returnDocument: "after", runValidators: true });
     if (!user) throw new ApiError(409, "ADDRESS_LIMIT", "You can save up to 10 addresses.");
     return send(res, safeAddress(user.addresses.at(-1)), { status: 201 });
   });
@@ -112,7 +112,7 @@ export function customerCommerce(config) {
     if (!Object.keys(changes).length) throw new ApiError(400, "INVALID_INPUT", "Enter an address change.");
     const set = Object.fromEntries(Object.entries(changes).map(([key, value]) => [`addresses.$.${key}`, value]));
     const user = await User.findOneAndUpdate({ _id: req.user._id, "addresses._id": id },
-      { $set: set }, { new: true, runValidators: true });
+      { $set: set }, { returnDocument: "after", runValidators: true });
     if (!user) throw new ApiError(404, "ADDRESS_NOT_FOUND", "Address not found.");
     return send(res, safeAddress(user.addresses.id(id)));
   });

@@ -1,5 +1,7 @@
 "use client";
 
+import { canFulfill } from "@/lib/order-status";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
@@ -242,6 +244,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
       setMessage(success);
       return response?.data ?? null;
     } catch (error) {
+      if (targetPath.endsWith("/refunds")) setRevision((value) => value + 1);
       setMessage(errorMessage(error));
       return null;
     } finally { setWorking(false); }
@@ -489,9 +492,9 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
         {order && <section className="panel">
           <Link className="text-link account-order-back" href="/admin/orders"><ArrowLeft size={15} aria-hidden="true" /> All orders</Link>
           <OrderSummary order={order} />
-          {order.fulfillmentStatus === "pending" && canProcess && <button type="button" className="button" disabled={working}
+          {canFulfill(order) && order.fulfillmentStatus === "pending" && canProcess && <button type="button" className="button" disabled={working}
             onClick={() => change("PATCH", `/admin/orders/${orderId}/status`, { status: "processing" }, "Order moved to processing.")}>Move to processing</button>}
-          {order.fulfillmentStatus === "processing" && canShip && <details className="admin-tools"><summary>Record shipment</summary>
+          {canFulfill(order) && order.fulfillmentStatus === "processing" && canShip && <details className="admin-tools"><summary>Record shipment</summary>
             <form className="stack-form" onSubmit={ship}>
               <label>Carrier<input name="carrier" maxLength={100} required /></label>
               <label>Tracking ID<input name="trackingId" maxLength={160} required /></label>
@@ -574,12 +577,19 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                       {money(r.amountPaise, order.currency)} · {labelStatus(r.status)}
                       {r.providerRefundId ? ` · ${r.providerRefundId}` : ""}
                       {r.reason ? ` · ${r.reason}` : ""}
+                      {canRefund && r.retryKey && (
+                        <button type="button" disabled={working} className="button secondary small"
+                          onClick={() => change("POST", `/admin/orders/${orderId}/refunds`,
+                            { idempotencyKey: r.retryKey }, "Refund request retried. Check its status below.")}>
+                          Retry unconfirmed refund
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>
               </div>
             )}
-            {canRefund && ["paid", "partially_refunded"].includes(order.paymentStatus) && (order.totalPaise - (order.refundedPaise ?? 0)) > 0 && (
+            {canRefund && !order.refunds?.some((r) => r.status === "pending") && ["paid", "partially_refunded"].includes(order.paymentStatus) && (order.totalPaise - (order.refundedPaise ?? 0)) > 0 && (
               <details className="admin-tools">
                 <summary>Issue Razorpay refund (remaining {money(order.totalPaise - (order.refundedPaise ?? 0), order.currency)})</summary>
                 <form
@@ -594,7 +604,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                       amountPaise: Math.round(amountInr * 100),
                       ...(reason ? { reason } : {}),
                       idempotencyKey: `refund-${orderId}-${Date.now()}`,
-                    }, "Refund processed via Razorpay.");
+                    }, "Refund request recorded. Check refund history for its status.");
                   }}
                 >
                   <label>Refund amount (INR ₹)

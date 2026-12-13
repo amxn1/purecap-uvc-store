@@ -1,3 +1,4 @@
+import { apiBaseUrl } from "./lib/api-base";
 import { NextResponse, type NextRequest } from "next/server";
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "https://purecap.cv";
@@ -5,14 +6,14 @@ const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "https://purecap.cv";
 const STATIC_MARKDOWN: Record<string, string> = {
   "/": `# PureCap — Vacuum-Insulated UV-C Water Bottle (India)
 
-Everyday clean hydration with a one-touch, closed-cap **265–275 nm UV-C** cycle, optical closure interlock safety lockout, double-wall stainless steel keeping water cold for 12+ hours, a hand-removable silicone gasket, and affordable modular spare caps.
+A bottle concept for already potable plain drinking water with an insulated steel body, a removable gasket and a manual closed-cap UV-C cycle.
 
 - **Canonical URL:** ${SITE}
 - **Shop Collection:** ${SITE}/shop
 - **Agent Guide:** ${SITE}/llms.txt
 - **Sitemap:** ${SITE}/sitemap.xml
 
-## Product Lineup (INR)
+## Illustrative product lineup (INR)
 
 | Bottle | Capacity | Color | Price | URL |
 | --- | --- | --- | --- | --- |
@@ -24,14 +25,14 @@ Everyday clean hydration with a one-touch, closed-cap **265–275 nm UV-C** cycl
 ## Frequently Asked Questions
 
 - **How does PureCap work?** Fill with already potable plain water, close the UV-C cap completely, and press once to start the closed-cap cycle.
-- **Is it safe?** An optical closure interlock ensures the 265–275 nm emitter only turns on when fully sealed onto the steel body.
-- **Are spare parts available?** Yes — removable food-grade silicone gaskets (₹199) and spare UV-C caps (~₹899) are modular and replaceable.
+- **Has the design been tested?** Finished-product safety and performance verification are pending.
+- **Are spare parts available?** Contact support for compatibility and availability.
 `,
   "/about": `# About PureCap
 
-PureCap is an India-first hydration brand based in Bengaluru pairing vacuum-insulated 304/316 stainless steel with a serviceable, closed-cap UV-C lid.
+PureCap is an India-first hydration brand based in Bengaluru pairing vacuum-insulated stainless steel with a serviceable, closed-cap UV-C lid.
 
-- **Closed-cap safety:** Recessed 265–275 nm UV-C LED with optical closure interlock.
+- **Closed-cap design** — Manual operation with the cap fully closed. Safety testing is pending.
 - **Built to wash and repair:** Hand-removable silicone gasket and modular replacement caps.
 - **Support:** support@purecap.store · ${SITE}/contact
 `,
@@ -45,8 +46,8 @@ PureCap is an India-first hydration brand based in Bengaluru pairing vacuum-insu
   "/how-it-works": `# How the PureCap UV-C Cycle Works
 
 1. **Fill:** Add cool or room-temperature plain drinking water from an already potable source (home RO or filtered dispenser).
-2. **Close and start:** Thread the UV-C cap completely closed and press once; the optical interlock verifies closure before running the 265–275 nm cycle.
-3. **Carry and wash:** Keeps water cold for 12+ hours; pop out the removable food-grade silicone gasket to hand-wash regularly.
+2. **Close the cap** completely. Follow the instructions for your model.
+3. **Wash regularly** including the removable silicone gasket.
 `,
   "/care": `# Care and Cleaning
 
@@ -57,7 +58,7 @@ PureCap is an India-first hydration brand based in Bengaluru pairing vacuum-insu
   "/help": `# Help & Frequently Asked Questions
 
 - **Water compatibility:** Designed for already potable plain drinking water; continue regular washing.
-- **UV-C safety:** Closed-cap optical interlock prevents emission unless sealed onto the bottle.
+- **UV-C safety** — Keep the cap closed throughout use. Verification of the finished design is pending.
 - **Order tracking:** Visit ${SITE}/track with your order reference and checkout email.
 - **Spares:** Removable silicone gaskets and modular UV-C caps keep bottles in service for years.
 `,
@@ -94,9 +95,9 @@ function markdownResponse(body: string, status = 200) {
   });
 }
 
-async function resolveShopMarkdown(request: NextRequest): Promise<string> {
+async function resolveShopMarkdown(): Promise<string> {
   try {
-    const res = await fetch(new URL("/api/products?limit=20", request.url), { signal: AbortSignal.timeout(3000) });
+    const res = await fetch(`${apiBaseUrl()}/products?limit=20`, { signal: AbortSignal.timeout(3000) });
     if (res.ok) {
       const json = (await res.json()) as {
         data?: { title: string; slug: string; shortDescription: string; variants?: { capacityMl: number; color: string; pricePaise: number; availableQuantity: number }[] }[];
@@ -117,9 +118,9 @@ async function resolveShopMarkdown(request: NextRequest): Promise<string> {
   return `# PureCap Shop Collection\n\nBrowse PureCap Mini (₹2,299), PureCap Go (₹2,699), PureCap One (₹2,999), and PureCap Pro (₹3,499) at ${SITE}/shop.\n`;
 }
 
-async function resolveProductMarkdown(request: NextRequest, slug: string): Promise<string | null> {
+async function resolveProductMarkdown(slug: string): Promise<string | null> {
   try {
-    const res = await fetch(new URL(`/api/products/${encodeURIComponent(slug)}`, request.url), { signal: AbortSignal.timeout(3000) });
+    const res = await fetch(`${apiBaseUrl()}/products/${encodeURIComponent(slug)}`, { signal: AbortSignal.timeout(3000) });
     if (!res.ok) return null;
     const json = (await res.json()) as {
       data?: {
@@ -153,12 +154,12 @@ export async function proxy(request: NextRequest) {
       return markdownResponse(STATIC_MARKDOWN[pathname], 200);
     }
     if (pathname === "/shop") {
-      return markdownResponse(await resolveShopMarkdown(request), 200);
+      return markdownResponse(await resolveShopMarkdown(), 200);
     }
     if (pathname.startsWith("/products/")) {
       const slug = pathname.slice("/products/".length);
       if (slug && !slug.includes("/")) {
-        const md = await resolveProductMarkdown(request, slug);
+        const md = await resolveProductMarkdown(slug);
         if (md) return markdownResponse(md, 200);
       }
     }

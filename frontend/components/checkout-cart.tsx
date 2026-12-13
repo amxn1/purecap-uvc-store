@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ArrowRight, CheckCircle2, LockKeyhole, Minus, Plus, ShieldCheck, ShoppingBag } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, errorMessage, post } from "@/lib/api";
+import { checkoutResult } from "@/lib/order-status";
 import { money } from "@/lib/catalog";
 import { ProductVisual } from "./product-visual";
 import { useStore } from "./store-state";
@@ -16,6 +17,7 @@ type Quote = {
   currency: string;
   serviceable: boolean;
   paymentsEnabled: boolean;
+  testMode: boolean;
 };
 
 type SavedAddress = {
@@ -113,18 +115,12 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [paying, setPaying] = useState(false);
   const [confirmed, setConfirmed] = useState<VerifiedOrder | null>(null);
-  const idempotencyRef = useRef<string>("");
+  const idempotencyRef = useRef({ details: "", key: "" });
   const quoteSeqRef = useRef(0);
 
   const subtotal = cart.reduce((sum, item) => sum + item.quantity * item.pricePaise, 0);
   const currency = cart[0]?.currency ?? "INR";
   const isDemoOnly = cart.length > 0 && cart.every((line) => line.isDemo);
-
-  useEffect(() => {
-    idempotencyRef.current = typeof crypto !== "undefined" && crypto.randomUUID
-      ? crypto.randomUUID()
-      : `pc-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  }, [cart.length, subtotal, pinCode, couponCode]);
 
   useEffect(() => {
     if (!checkout || !customer) {
@@ -195,7 +191,7 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
 
   async function placeOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!quote?.serviceable || !quote.paymentsEnabled || isDemoOnly) return;
+    if (!quote || !canPay || paying) return;
 
     const form = new FormData(event.currentTarget);
     const shippingAddress = {
@@ -217,12 +213,20 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
         throw new Error("Could not load Razorpay checkout. Check your connection and try again.");
       }
 
-      const { data: session } = await post<CheckoutSessionResponse>("/checkout/session", {
+      const request = {
         items: cart.map(({ variantId, quantity }) => ({ variantId, quantity })),
         shippingAddress,
+        expectedTotalPaise: quote.totalPaise,
         ...(guestEmail ? { guestEmail } : {}),
         ...(couponCode ? { couponCode } : {}),
-        idempotencyKey: idempotencyRef.current || `pc-${Date.now()}`,
+      };
+      const details = JSON.stringify([customer?.user.id, request]);
+      if (details !== idempotencyRef.current.details) {
+        const key = crypto.randomUUID?.() ?? `pc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        idempotencyRef.current = { details, key };
+      }
+      const { data: session } = await post<CheckoutSessionResponse>("/checkout/session", {
+        ...request, idempotencyKey: idempotencyRef.current.key,
       }, customer?.accessToken);
 
       const rzp = new window.Razorpay({
@@ -248,7 +252,7 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
               razorpayPaymentId: rzpResponse.razorpay_payment_id,
               razorpaySignature: rzpResponse.razorpay_signature,
             });
-            clearCart();
+            if (checkoutResult(verified).paid) clearCart();
             setConfirmed(verified);
             setPayMessage("");
           } catch (verifyErr) {
@@ -260,6 +264,7 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
       });
 
       rzp.on("payment.failed", (failed) => {
+        idempotencyRef.current = { details: "", key: "" };
         setPaying(false);
         setPayMessage(failed?.error?.description || "Payment failed. You can retry with another payment method.");
       });
@@ -271,14 +276,15 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
   }
 
   if (checkout && confirmed) {
+    const outcome = checkoutResult(confirmed);
     return (
       <section className="small-container page-section">
         <div className="panel form-panel">
           <span className="workspace-icon" aria-hidden="true"><CheckCircle2 size={26} /></span>
-          <p className="eyebrow" style={{ marginTop: "12px" }}>ORDER CONFIRMED</p>
-          <h1>Thank you for your order</h1>
+          <p className="eyebrow" style={{ marginTop: "12px" }}>{outcome.paid ? "PAYMENT RECEIVED" : "ORDER STATUS"}</p>
+          <h1>{outcome.title}</h1>
           <p>
-            Order reference <strong>{confirmed.reference}</strong> has been paid and confirmed.
+            Order reference <strong>{confirmed.reference}</strong>. {outcome.detail}
           </p>
           <div className="button-row" style={{ marginTop: "20px" }}>
             {customer ? (
@@ -301,7 +307,8 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
     );
   }
 
-  const canPay = Boolean(quote?.serviceable && quote.paymentsEnabled && !isDemoOnly);
+  const canPay = Boolean(quote?.serviceable && quote.paymentsEnabled && !isDemoOnly &&
+    !busy && pinCode === pinInput.trim() && couponCode === couponInput.trim());
 
   return <section className="container page-section">
     <div className="page-intro"><p className="eyebrow">PURECAP STORE</p><h1>{checkout ? "Checkout" : "Your cart"}</h1><p>{checkout ? "Check delivery availability, confirm your address, and pay securely via Razorpay." : "Review the items you’ve added."}</p></div>
@@ -386,10 +393,12 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
                 <>
                   <p className="notice">
                     <ShieldCheck size={17} />
-                    {canPay ? "Secured by Razorpay (UPI, Cards, Netbanking)." : "Check your delivery PIN code first to unlock payment."}
+                    {!canPay ? "Check your delivery PIN code first to unlock payment." :
+                      quote?.testMode ? "Razorpay test mode. Use test payment details only. No money will be charged." :
+                      "Secured by Razorpay (UPI, Cards, Netbanking)."}
                   </p>
                   <button className="button" type="submit" form="checkout-pay-form" disabled={!canPay || paying}>
-                    {paying ? "Opening Razorpay…" : quote?.serviceable ? `Pay ${money(quote.totalPaise, currency)}` : "Pay & place order"}
+                    {paying ? "Opening Razorpay…" : quote?.serviceable ? `${quote.testMode ? "Test payment" : "Pay"} ${money(quote.totalPaise, currency)}` : "Pay & place order"}
                   </button>
                   {payMessage && <p role="status" className="form-status">{payMessage}</p>}
                 </>

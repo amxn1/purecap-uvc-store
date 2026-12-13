@@ -6,10 +6,11 @@ import { adminCrudHandlers } from "../src/admin-crud.js";
 import { escapeCsvCell } from "../src/analytics.js";
 import { createApp } from "../src/app.js";
 import { catalogHandlers, demoVariantId } from "../src/catalog.js";
-import { getConfig } from "../src/config.js";
+import { getConfig, paymentsEnabled } from "../src/config.js";
 import { ApiError } from "../src/http.js";
 import { AuditEvent, Coupon, Inventory, NotificationJob } from "../src/models/index.js";
 import { dispatchAbandonedCartReminders, dispatchOrderNotification } from "../src/notifications.js";
+import { verifyWebhookSignature } from "../src/razorpay.js";
 import { orderHandlers } from "../src/orders.js";
 
 async function testApi(context, environment = {}) {
@@ -91,11 +92,22 @@ test("protected APIs enforce sign-in and cookie actions reject foreign origins",
 test("production without a database keeps liveness available and omits demo content", async (context) => {
   const request = await testApi(context, { NODE_ENV: "production", AUTH_DELIVERY: "console" });
   assert.equal((await request("/health")).status, 200);
-  const ready = await (await request("/health/ready")).json();
+  const responseReady = await request("/health/ready");
+  assert.equal(responseReady.status, 503);
+  const ready = await responseReady.json();
+  assert.equal(ready.data.status, "unavailable");
   assert.equal(ready.data.catalogMode, "unavailable");
   const response = await request("/products");
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error.code, "CATALOG_UNAVAILABLE");
+});
+
+test("a configured but unavailable database fails readiness without failing liveness", async (context) => {
+  const request = await testApi(context, { MONGODB_URI: "invalid://local-test" });
+  assert.equal((await request("/health")).status, 200);
+  const ready = await request("/health/ready");
+  assert.equal(ready.status, 503);
+  assert.equal((await ready.json()).data.catalogMode, "unavailable");
 });
 
 test("admin product routes enforce staff auth and readiness reports catalog mode", async (context) => {
@@ -263,4 +275,41 @@ test("CSV escaping neutralizes formulas and new models/handlers enforce boundari
     400,
   );
   assert.equal((await request("/products?q[$ne]=x")).status, 400);
+});
+
+test("new orders require separate payment, webhook and auth credentials", () => {
+  const environment = {
+    NODE_ENV: "production", FRONTEND_ORIGIN: "https://shop.example.test",
+    RAZORPAY_KEY_ID: "rzp_test_example", RAZORPAY_KEY_SECRET: "test-api-secret",
+    RAZORPAY_WEBHOOK_SECRET: "test-hook-secret", SERVICEABLE_PIN_PREFIXES: "560",
+    MONGODB_URI: "mongodb://localhost/store-test", JWT_ACCESS_SECRET: "a".repeat(32),
+    JWT_REFRESH_SECRET: "b".repeat(32), AUTH_CHALLENGE_SECRET: "c".repeat(32),
+  };
+  assert.equal(paymentsEnabled(getConfig(environment)), true);
+  const testEnv = { ...environment, RAZORPAY_TEST_ONLY: "true" };
+  assert.equal(paymentsEnabled(getConfig(testEnv)), true);
+  assert.throws(() => getConfig({ ...testEnv, RAZORPAY_KEY_ID: "rzp_live_example" }), /test key/);
+  for (const name of Object.keys(environment).filter((k) => k !== "NODE_ENV")) {
+    assert.equal(paymentsEnabled(getConfig({ ...environment, [name]: "" })), false, name);
+  }
+  const config = getConfig(environment);
+  const raw = Buffer.from('{ "event": "order.paid" }');
+  const signature = createHmac("sha256", config.razorpayWebhookSecret).update(raw).digest("hex");
+  assert.equal(verifyWebhookSignature(config, raw, signature), true);
+  assert.equal(verifyWebhookSignature(config, Buffer.from(JSON.stringify(JSON.parse(raw))), signature), false);
+  for (const secret of ["", config.razorpayKeySecret]) {
+    const incomplete = { ...config, razorpayWebhookSecret: secret };
+    assert.equal(paymentsEnabled(incomplete), false);
+    assert.equal(verifyWebhookSignature(incomplete, raw, signature), false);
+  }
+});
+
+test("production cookie actions check origins and API replies prohibit storage", async (context) => {
+  const request = await testApi(context, { NODE_ENV: "production", FRONTEND_ORIGIN: "https://shop.example.test" });
+  assert.equal((await request("/auth/logout", jsonPost({}))).status, 403);
+  const allowed = await request("/auth/logout", jsonPost({}, { Origin: "https://shop.example.test" }));
+  assert.equal(allowed.status, 204);
+  assert.match(allowed.headers.get("cache-control"), /no-store/);
+  const denied = await request("/checkout/session", jsonPost({}, { Origin: "https://elsewhere.example.test" }));
+  assert.equal(denied.status, 403);
 });

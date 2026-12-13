@@ -12,7 +12,7 @@ export const metadata: Metadata = {
     type: "website",
     url: "/shop",
     title: "Shop PureCap UV-C Insulated Bottles",
-    description: "Vacuum-insulated steel bottles from ₹2,299 with closed-cap UV-C hygiene and removable washable gaskets.",
+    description: "Vacuum-insulated steel bottles from ₹2,299 with closed-cap UV-C design and removable washable gaskets.",
     images: [{ url: "/images/purecap-hero.webp", width: 1200, height: 630, alt: "PureCap UV-C insulated bottle collection" }],
   },
   twitter: {

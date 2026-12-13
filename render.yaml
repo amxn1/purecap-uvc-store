@@ -5,7 +5,7 @@ services:
     rootDir: backend
     buildCommand: npm install
     startCommand: npm start
-    healthCheckPath: /api/health
+    healthCheckPath: /api/health/ready
     envVars:
       - key: NODE_ENV
         value: production
@@ -26,6 +26,10 @@ services:
       - key: EMAIL_FROM
         value: "PureCap <noreply@purecap.store>"
       - key: EMAIL_SERVICE_API_KEY
+        sync: false
+      - key: SERVICEABLE_PIN_PREFIXES
+        sync: false
+      - key: SHIPPING_FEE_PAISE
         sync: false
       - key: RAZORPAY_KEY_ID
         sync: false

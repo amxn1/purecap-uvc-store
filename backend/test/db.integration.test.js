@@ -60,6 +60,10 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
 
   const apiFetch = (path, options) => fetch(`${baseUrl}${path}`, options);
 
+  const ready = await apiFetch("/health/ready");
+  assert.equal(ready.status, 200);
+  assert.equal((await ready.json()).data.catalogMode, "mongodb");
+
   // Capture development OTP codes logged via console.info
   const capturedOtps = [];
   const origInfo = console.info;
@@ -298,6 +302,8 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
     assert.equal(wishList.data.length, 1);
     assert.equal((await apiFetch(`/account/wishlist/${primaryVariantId}`, { method: "DELETE", headers: buyerHeaders })).status, 204);
 
+    const lineId = new mongoose.Types.ObjectId();
+    await Inventory.updateOne({ _id: sellableLotId }, { $inc: { reserved: 1 } });
     // Create an allocated Order for the buyer
     const order = await Order.create({
       reference: "ORD-TEST-001",
@@ -312,6 +318,7 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
         country: "IN",
       },
       items: [{
+        _id: lineId,
         productId,
         variantId: primaryVariantId,
         sku: "PURECAP-TERRA-500",
@@ -323,7 +330,7 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
         totalPaise: 299900,
       }],
       allocations: [{
-        lineId: new mongoose.Types.ObjectId(),
+        lineId,
         inventoryId: sellableLotId,
         quantity: 1,
       }],
@@ -360,6 +367,13 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
 
     // Release hold -> ship -> deliver (transactional)
     assert.equal((await apiFetch(`/admin/inventory/${sellableLotId}/release`, jsonReq("POST", {}, adminHeaders))).status, 200);
+    await Inventory.updateOne({ _id: sellableLotId }, { $set: { reserved: 0 } });
+    const missingStock = await apiFetch(`/admin/orders/${order._id}/shipments`, jsonReq("POST", {
+      carrier: "Delhivery", trackingId: "NO-STOCK",
+    }, adminHeaders));
+    assert.equal(missingStock.status, 409);
+    assert.equal((await Order.findById(order._id)).fulfillmentStatus, "processing");
+    await Inventory.updateOne({ _id: sellableLotId }, { $set: { reserved: 1 } });
     const shipped = await apiFetch(`/admin/orders/${order._id}/shipments`, jsonReq("POST", {
       carrier: "Delhivery",
       trackingId: "DLV-123",
@@ -417,13 +431,15 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
     assert.equal(abSummary.sent, 0);
   });
 
-  await t.test("Razorpay checkout, last-unit contention, expired reservations, webhooks, and idempotent refunds", async () => {
+  await t.test("Razorpay checkout, last-unit contention, expired reservations, webhooks, and idempotent refunds", async (t) => {
     const rzpKeyId = "rzp_test_mock_key";
     const rzpKeySecret = "mock_razorpay_secret_key_12345";
     const rzpWebhookSecret = "mock_webhook_secret_12345";
     let rzpOrderSeq = 0;
     let rzpRefundCalls = 0;
     const mockOrders = new Map();
+    let paymentState = "captured";
+    let refundState = "processed";
 
     const rzpConfig = {
       ...getConfig({
@@ -447,12 +463,12 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
             order_id: orderEntry?.[0],
             amount: orderEntry?.[1].amount,
             currency: orderEntry?.[1].currency,
-            status: "captured",
+            status: paymentState,
           };
         },
         async createRefund({ paymentId, amountPaise }) {
           rzpRefundCalls += 1;
-          return { id: `rfnd_mock_${rzpRefundCalls}`, payment_id: paymentId, amount: amountPaise, status: "processed" };
+          return { id: `rfnd_mock_${rzpRefundCalls}`, payment_id: paymentId, amount: amountPaise, status: refundState };
         },
       },
     };
@@ -462,6 +478,17 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
     await once(payServer, "listening");
     const payUrl = `http://127.0.0.1:${payServer.address().port}/api`;
     const payFetch = (path, options) => fetch(`${payUrl}${path}`, options);
+    function webhook(eventId, event, payload) {
+      const body = JSON.stringify({ event, payload });
+      return payFetch("/webhooks/payments/razorpay", {
+        method: "POST", body,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Razorpay-Event-Id": eventId,
+          "X-Razorpay-Signature": createHmac("sha256", rzpWebhookSecret).update(body).digest("hex"),
+        },
+      });
+    }
 
     try {
       // Create a 1-unit product to test last-unit concurrency
@@ -492,6 +519,31 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
         state: "Karnataka",
         pincode: "560001",
       };
+
+      await t.test("a stale quoted total cannot reserve inventory", async () => {
+        const response = await payFetch("/checkout/session", jsonReq("POST", {
+          items: [{ variantId: limitedVarId, quantity: 1 }], shippingAddress: address,
+          guestEmail: "quote@purecap.test", idempotencyKey: "quote-mismatch", expectedTotalPaise: 101,
+        }));
+        assert.equal(response.status, 409);
+        assert.equal((await response.json()).error.code, "QUOTE_CHANGED");
+        assert.equal((await Inventory.findOne({ variantId: limitedVarId })).reserved, 0);
+      });
+
+      await t.test("inconsistent provider order responses cancel checkout and restore inventory", async () => {
+        const original = rzpConfig.razorpayClient.createOrder;
+        rzpConfig.razorpayClient.createOrder = async (input) => ({ ...await original(input), amount: 1 });
+        try {
+          const response = await payFetch("/checkout/session", jsonReq("POST", {
+            items: [{ variantId: limitedVarId, quantity: 1 }], shippingAddress: address,
+            guestEmail: "verify@purecap.test", idempotencyKey: "provider-response",
+          }));
+          assert.equal(response.status, 502);
+          assert.equal((await Inventory.findOne({ variantId: limitedVarId })).reserved, 0);
+        } finally {
+          rzpConfig.razorpayClient.createOrder = original;
+        }
+      });
 
       // Concurrent last-unit checkout contention: exactly 1 succeeds, 1 gets 409
       const [c1, c2] = await Promise.all([
@@ -549,6 +601,45 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
       const validSig = createHmac("sha256", rzpKeySecret)
         .update(`${winner.razorpayOrderId}|pay_mock_1`)
         .digest("hex");
+      const capturePayload = { payment: { entity: {
+        order_id: winner.razorpayOrderId, id: "pay_mock_1", amount: winner.amountPaise, currency: "INR", status: "captured",
+      } } };
+      await t.test("authorization alone cannot confirm, process or ship an order", async () => {
+        paymentState = "authorized";
+        const response = await payFetch("/checkout/verify", jsonReq("POST", {
+          orderId: winner.orderId, razorpayOrderId: winner.razorpayOrderId,
+          razorpayPaymentId: "pay_mock_1", razorpaySignature: validSig,
+        }));
+        paymentState = "captured";
+        assert.equal(response.status, 202);
+        assert.equal((await response.json()).data.paymentStatus, "pending");
+        assert.equal((await PaymentAttempt.findOne({ orderId: winner.orderId })).status, "authorized");
+        assert.equal(await NotificationJob.countDocuments({ orderId: winner.orderId }), 0);
+        const route = "/admin/orders/" + winner.orderId;
+        const process = await payFetch(route + "/status", jsonReq("PATCH", { status: "processing" }, adminHeaders));
+        assert.equal(process.status, 409);
+        // Simulate a legacy order already moved into processing.
+        await Order.updateOne({ _id: winner.orderId }, { fulfillmentStatus: "processing" });
+        const shipment = await payFetch(route + "/shipments", jsonReq("POST", {
+          carrier: "Test", trackingId: "UNPAID",
+        }, adminHeaders));
+        assert.equal(shipment.status, 409);
+        await Order.updateOne({ _id: winner.orderId }, { fulfillmentStatus: "pending" });
+      });
+
+      await t.test("a failed event can be retried, a committed one is deduplicated", async () => {
+        const attempt = await PaymentAttempt.findOne({ orderId: winner.orderId });
+        await PaymentAttempt.updateOne({ _id: attempt._id }, { providerOrderId: "delayed" });
+        const send = () => webhook("capture-retry", "payment.captured", capturePayload);
+        assert.equal((await send()).status, 503);
+        assert.equal((await Order.findById(winner.orderId)).paymentStatus, "pending");
+        await PaymentAttempt.updateOne({ _id: attempt._id }, { providerOrderId: winner.razorpayOrderId });
+        assert.equal((await (await send()).json()).data.duplicate, false);
+        assert.equal((await Order.findById(winner.orderId)).paymentStatus, "paid");
+        assert.equal((await (await send()).json()).data.duplicate, true);
+        assert.equal((await webhook("capture-retry", "order.paid", capturePayload)).status, 409);
+        assert.equal(await NotificationJob.countDocuments({ orderId: winner.orderId }), 1);
+      });
       const verified = await payFetch("/checkout/verify", jsonReq("POST", {
         orderId: winner.orderId,
         razorpayOrderId: winner.razorpayOrderId,
@@ -588,6 +679,9 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
       }, adminHeaders));
       assert.equal(overRefund.status, 422);
 
+      assert.equal((await webhook("capture-partial", "order.paid", capturePayload)).status, 200);
+      assert.equal((await Order.findById(winner.orderId)).paymentStatus, "partially_refunded");
+      assert.equal((await Inventory.findOne({ variantId: limitedVarId })).reserved, 1);
       const restRefund = await payFetch(`/admin/orders/${winner.orderId}/refunds`, jsonReq("POST", {
         amountPaise: winner.amountPaise - 100000,
         reason: "Remaining refund",
@@ -595,6 +689,16 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
       }, adminHeaders));
       assert.equal(restRefund.status, 201);
       assert.equal((await restRefund.json()).data.paymentStatus, "refunded");
+
+      await t.test("full refund releases unshipped stock once and survives late events", async () => {
+        assert.equal((await webhook("late-capture", "payment.captured", capturePayload)).status, 200);
+        const order = await Order.findById(winner.orderId);
+        assert.equal(order.paymentStatus, "refunded");
+        assert.equal(order.fulfillmentStatus, "cancelled");
+        assert.equal((await Inventory.findOne({ variantId: limitedVarId })).reserved, 0);
+        assert.equal((await Reservation.findOne({ orderId: winner.orderId })).status, "released");
+        assert.equal((await PaymentAttempt.findOne({ orderId: winner.orderId })).status, "refunded");
+      });
 
       // Test failed webhook stock release + webhook deduplication + reservation expiration
       const lot = await Inventory.findOne({ variantId: limitedVarId });
@@ -638,7 +742,7 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
       assert.equal((await dupHook.json()).data.duplicate, true);
 
       const updatedLotAfterFail = await Inventory.findById(lot._id);
-      assert.equal(updatedLotAfterFail.reserved, 1); // Only winner's committed unit remains reserved
+      assert.equal(updatedLotAfterFail.reserved, 0);
 
       // Reservation expiry cleanup
       const expSessionRes = await payFetch("/checkout/session", jsonReq("POST", {
@@ -650,10 +754,20 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
       assert.equal(expSessionRes.status, 201);
       const expSession = (await expSessionRes.json()).data;
       await Reservation.updateOne({ orderId: expSession.orderId }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
-      const expiredCount = await releaseExpiredReservations();
-      assert.equal(expiredCount, 1);
+      await t.test("quote recovers expired stock and checkout cannot reopen a stale session", async () => {
+        const quote = await payFetch("/checkout/quote", jsonReq("POST", {
+          items: [{ variantId: limitedVarId, quantity: 3 }], pinCode: "560001",
+        }));
+        assert.equal(quote.status, 200);
+        const replay = await payFetch("/checkout/session", jsonReq("POST", {
+          items: [{ variantId: limitedVarId, quantity: 1 }], shippingAddress: address,
+          guestEmail: "guest4@purecap.test", idempotencyKey: "idem-exp-1",
+        }));
+        assert.equal(replay.status, 409);
+        assert.equal(await releaseExpiredReservations(), 0);
+      });
       const lotAfterExpiry = await Inventory.findById(lot._id);
-      assert.equal(lotAfterExpiry.reserved, 1);
+      assert.equal(lotAfterExpiry.reserved, 0);
       const expAttempt = await PaymentAttempt.findOne({ orderId: expSession.orderId });
       assert.equal(expAttempt.status, "failed");
 
@@ -719,6 +833,76 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
       const concOrderDoc = await Order.findById(concOrder.orderId).lean();
       assert.equal(concOrderDoc.paymentStatus, "refunded");
       assert.equal(concOrderDoc.refundedPaise, concOrder.amountPaise);
+
+      await t.test("pending refunds block shipment and a refund after dispatch never restores shipped stock", async () => {
+        const session = (await (await payFetch("/checkout/session", jsonReq("POST", {
+          items: [{ variantId: limitedVarId, quantity: 1 }], shippingAddress: address,
+          guestEmail: "dispatch@purecap.test", idempotencyKey: "dispatch-case",
+        }))).json()).data;
+        const route = "/admin/orders/" + session.orderId;
+        const verified = await payFetch("/checkout/verify", jsonReq("POST", {
+          orderId: session.orderId, razorpayOrderId: session.razorpayOrderId,
+          razorpayPaymentId: "pay_dispatch",
+          razorpaySignature: createHmac("sha256", rzpKeySecret).update(session.razorpayOrderId + "|pay_dispatch").digest("hex"),
+        }));
+        assert.equal(verified.status, 200);
+        assert.equal((await payFetch(route + "/status", jsonReq("PATCH", { status: "processing" }, adminHeaders))).status, 200);
+        const ship = () => payFetch(route + "/shipments", jsonReq("POST", { carrier: "Test", trackingId: "TEST1" }, adminHeaders));
+        refundState = "pending";
+        const pending = await payFetch(route + "/refunds", jsonReq("POST", { idempotencyKey: "pending-refund" }, adminHeaders));
+        const data = (await pending.json()).data;
+        assert.equal(data.status, "pending");
+        assert.equal(data.refundedPaise, 0);
+        assert.equal((await ship()).status, 409);
+        assert.equal((await webhook("refund-failed", "refund.failed", { refund: { entity: { id: data.providerRefundId } } })).status, 200);
+        assert.equal((await ship()).status, 201);
+        const second = await payFetch(route + "/refunds", jsonReq("POST", { idempotencyKey: "second-refund" }, adminHeaders));
+        const { providerRefundId } = (await second.json()).data;
+        assert.equal((await webhook("refund-ok", "refund.processed", { refund: { entity: { id: providerRefundId } } })).status, 200);
+        const final = await Order.findById(session.orderId);
+        assert.equal(final.paymentStatus, "refunded");
+        assert.equal(final.fulfillmentStatus, "shipped");
+        const after = await Inventory.findById(lot._id);
+        assert.equal(after.onHand, 2);
+        assert.equal(after.reserved, 0);
+        refundState = "processed";
+      });
+
+      await t.test("a lost refund response is retried with the same provider key", async () => {
+        const session = (await (await payFetch("/checkout/session", jsonReq("POST", {
+          items: [{ variantId: limitedVarId, quantity: 1 }], shippingAddress: address,
+          guestEmail: "retry@purecap.test", idempotencyKey: "refund-retry-case",
+        }))).json()).data;
+        const capture = { payment: { entity: {
+          order_id: session.razorpayOrderId, id: "pay_retry", amount: session.amountPaise,
+          currency: "INR", status: "captured",
+        } } };
+        assert.equal((await webhook("retry-paid", "payment.captured", capture)).status, 200);
+        const route = "/admin/orders/" + session.orderId;
+        const original = rzpConfig.razorpayClient.createRefund;
+        const keys = [];
+        rzpConfig.razorpayClient.createRefund = async (params) => {
+          keys.push(params.idempotencyKey);
+          if (keys.length === 1) throw Object.assign(new Error("Simulated timeout"), { name: "TimeoutError" });
+          return original(params);
+        };
+        try {
+          const first = await payFetch(route + "/refunds", jsonReq("POST", { idempotencyKey: "retry-this" }, adminHeaders));
+          assert.equal(first.status, 502);
+          const detail = (await (await payFetch(route, { headers: adminHeaders })).json()).data;
+          assert.equal(detail.refunds[0].status, "pending");
+          const retry = await payFetch(route + "/refunds", jsonReq("POST", {
+            idempotencyKey: detail.refunds[0].retryKey,
+          }, adminHeaders));
+          assert.equal(retry.status, 200);
+          assert.equal((await retry.json()).data.paymentStatus, "refunded");
+          assert.equal(keys.length, 2);
+          assert.ok(keys[0] && keys[0] === keys[1]);
+          assert.equal((await Inventory.findById(lot._id)).reserved, 0);
+        } finally {
+          rzpConfig.razorpayClient.createRefund = original;
+        }
+      });
 
       // Seed admin bootstrap creates a super_admin idempotently and allows staff login
       const bootApp = createApp(getConfig({

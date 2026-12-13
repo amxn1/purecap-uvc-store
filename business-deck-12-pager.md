@@ -1,40 +1,36 @@
 # PureCap · 12-Page Business Pitch Deck
-**India-First D2C Brand for Insulated UV-C Self-Cleaning Water Bottles**  
+**India-First D2C Brand for Insulated UV-C Water Bottles**
+
 *Project Lead: Aman S · November 2026*  
 *Repository:* [github.com/amxn1/purecap-uvc-store](https://github.com/amxn1/purecap-uvc-store)  
 *Live Storefront:* [purecap-uvc-store.vercel.app](https://purecap-uvc-store.vercel.app) *(or local preview: http://localhost:3000)*
 
 ---
 
-## Slide 1: Executive Title & Brand Vision
+## Slide 1: PureCap One
 - **Brand Name:** **PureCap** (Product: *PureCap One*)
-- **Tagline:** Everyday Clean Hydration. Fresh at Every Refill.
-- **Category:** Premium Direct-to-Consumer (D2C) Smart Hydration / Insulated Stainless Steel Flasks
-- **Value Proposition:** An everyday 500 mL double-wall vacuum flask combining surgical-grade thermal retention with a one-touch, closed-cap UV-C sanitization cycle, an easily washable food-grade gasket, and modular replacement parts.
-- **Mission:** Eliminate odor, bacterial biofilm, and difficult bottle hygiene for modern Indian professionals and commuters without complex apps or unaffordable imported pricing.
+- **Product concept** A 500 mL vacuum-insulated steel bottle with a removable gasket, a replaceable cap and a manual closed-cap UV-C cycle.
+- **Intended use** Carry already potable plain water. Regular washing remains essential.
+- **Pilot price to test** ₹2,999 per bottle.
+- **Development stage** Hardware safety, hygiene performance and durability require independent testing. Market size, pricing and cost figures are planning estimates.
 
 ---
 
 ## Slide 2: Executive Summary & Opportunity
-- **The Core Problem:** Over 85% of urban reusable bottle users refill from trusted office/home RO sources but struggle with persistent cap odor, slimy microbial biofilm, and hard-to-clean narrow crevices.
-- **The Market Void:**
-  - Standard flasks (e.g. Borosil @ ₹750) offer zero active sanitization.
-  - Imported UV-C bottles (e.g. LARQ @ ₹17,900) are prohibitively expensive for everyday Indian consumers.
-  - Existing local smart bottles (e.g. Ecoop @ ₹2,799) suffer from cluttered gimmicks (unreliable temperature displays) and unserviceable, non-replaceable caps.
-- **The PureCap Solution:** Focus obsessively on everyday care—one deliberate UV-C button, removable seal, USB-C rechargeability, verified BIS/IEC safety interlock, and accessible spare caps at a sweet-spot price of **₹2,999**.
-- **Current Traction / Status:**
-  - ~50% MVP developed (Next.js 16 Storefront, Express REST API, Mongoose models, and Staff Operations Console).
-  - Comprehensive hardware PRD, storefront PRD, and Indian regulatory roadmap completed.
-  - Repository live on GitHub and deployed on Vercel.
+- **Customer hypothesis** Commuters who refill from trusted sources may struggle to clean cap threads and seals.
+- **Current alternatives** A conventional insulated flask starts around ₹750 in the research sample. Ecoop lists a local UV-C option around ₹2,799, while imported models can reach ₹17,900.
+- **Proposed difference** Let customers remove the gasket for washing and replace the cap separately. Test willingness to pay ₹2,999 for this design.
+- **Software progress** The storefront, checkout, inventory and staff console run locally. The Razorpay integration has automated tests with a simulated provider.
+- **Work before launch** Test demand, obtain supplier samples and verify the finished hardware against the product requirements.
 
 ---
 
 ## Slide 3: Customer Persona & Pain Points
-- **Target Audience:**
+- **Proposed interview mix:**
   1. **Primary (70%):** Urban desk workers & corporate commuters (22–38 yrs) carrying a reusable bottle to office hubs (Bengaluru, NCR, Mumbai, Hyderabad, Pune).
   2. **Secondary (20%):** Active gym-goers, fitness enthusiasts, and domestic travelers.
   3. **Tertiary (10%):** Eco-conscious early adopters seeking sustainable, toxin-free lifestyle products.
-- **Validated User Frustrations:**
+- **Illustrative interview prompts:**
   - *"The bottle smells stale by afternoon even when I fill filtered water."*
   - *"Cleaning inside the rubber seal and cap threads is nearly impossible."*
   - *"If the electronic cap fails or the gasket wears out, the entire ₹3,000 bottle becomes useless."*
@@ -43,15 +39,12 @@
 ---
 
 ## Slide 4: The PureCap One Solution & Product Architecture
-- **Bottle Specifications:**
-  - **Capacity:** 500 mL nominal (ergonomic commuter fit for bag side pockets and car cup holders).
-  - **Body Material:** Double-wall food-grade 304/316 vacuum-insulated stainless steel.
-  - **Thermal Performance:** Keeps water cold (<12°C) for 12+ hours from a 5°C start.
-- **The Cap & Sanitization Mechanism:**
-  - **Sanitization Engine:** 265–275 nm UV-C deep ultraviolet LED embedded in the inner cap face.
-  - **Activation Ritual:** Single deliberate tactile button press with clear multi-state feedback (Ready / Active / Completed / Fault / Low Battery).
-  - **Charging & Battery:** IPX7-rated water-resistant cap with standard USB-C port; 25+ sanitization cycles per single charge.
-  - **Serviceability First:** Patent-pending removable food-grade silicone gasket and modular replacement caps available separately at fair prices (~₹899).
+- **Bottle** A 500 mL double-wall stainless steel body. Confirm usable capacity, material grades and supplier documentation.
+- **Insulation target** Start with water at 5 ± 1°C. After 12 hours at 23 ± 2°C ambient, the water should remain at or below 12°C with the cap closed.
+- **Cap design** A single button starts a manual cycle with the cap fully seated. Closure detection and interruption behavior require independent verification.
+- **Battery target** Test at least 25 completed cycles per charge. Verify moisture resistance and USB-C charging on the assembled cap.
+- **Service parts** Test gasket removal and reseating. Explore a ₹899 replacement cap and ₹199 gasket.
+- **Evidence required** Test the production-intent bottle and cap together. Evaluate microbial performance and odor separately before publishing any benefit.
 
 ---
 
@@ -65,26 +58,23 @@
 ---
 
 ## Slide 6: Competitive Landscape & PureCap Moat
-| Feature / Metric | Conventional Flasks (Borosil / Milton) | Cheap Smart Bottles (Ecoop / Generic) | Imported Flagships (LARQ PureVis) | **PureCap One (Our Model)** |
+| Feature / Metric | Conventional Flasks (Borosil / Milton) | Local Smart Bottles (Ecoop / Generic) | Imported Flagships (LARQ PureVis) | **PureCap One (Our Model)** |
 | :--- | :--- | :--- | :--- | :--- |
 | **Price Point** | ₹700 – ₹1,000 | ₹2,700 – ₹2,900 | ₹14,000 – ₹18,000 | **₹2,999** (Optimal D2C sweet-spot) |
-| **Active Sanitization** | None | UV-C (unverified efficacy) | Proprietary UV-C | **Validated UV-C + Optical Interlock** |
-| **Cap Serviceability** | Basic replacement | None / Discard bottle | Costly import spares | **Modular Spare Cap & Gasket Stock** |
+| **Active Sanitization** | None | UV-C (unverified efficacy) | Proprietary UV-C | **Proposed closed-cap cycle, testing pending** |
+| **Cap Serviceability** | Basic replacement | None / Discard bottle | Costly import spares | **Planned cap and gasket spares** |
 | **Feature Complexity** | Passive flask | Distracting temp display | Complex app / filter swaps | **Clean, One-Touch Tactile Ritual** |
-| **Safety Standard** | IS 17526 vacuum flask | Variable compliance | FDA / CE | **BIS (IS 17526) + IEC 62471-6 UV Lockout** |
-| **Local Support & Warranty** | Offline dealer dependent | Slow email support | No Indian warranty service | **Direct D2C 1-Year Warranty & Spares** |
+| **Safety Standard** | IS 17526 vacuum flask | Variable compliance | FDA / CE | **Standards review and testing pending** |
+| **Local Support & Warranty** | Offline dealer dependent | Slow email support | No Indian warranty service | **Proposed direct support and spares** |
 
 ---
 
 ## Slide 7: Engineering, Safety Interlocks & Compliance
-- **Safety Interlock Design (Photobiological Protection):**
-  - Direct optical interlock prevents UV-C emission unless the cap is fully threaded and sealed tight.
-  - Dual magnetic/sensor lockout ensures immediate microsecond cutoff if unscrewed mid-cycle, eliminating risk to human eyes or skin.
-- **Indian Statutory & Regulatory Roadmap:**
-  - **IS 17526:2021:** Compulsory BIS certification for stainless steel vacuum bottles.
-  - **IEC 62471-6 / IEC 60335-2-109:** Photobiological and electrical appliance safety testing.
-  - **IS 16046 (Part 2):** BIS registration for lithium-ion polymer rechargeable cells.
-  - **Legal Metrology & EPR:** Packaged commodity declarations and battery waste management (CPCB EPR compliance).
+- **Intended use** Limit the product to already potable plain water. Keep care and washing guidance beside the cycle instructions.
+- **Closure and interruption** Require a qualified lab to verify the finished cap under normal use, foreseeable misuse and fault conditions before a powered participant trial.
+- **Product checks** Test insulation, leak resistance, charging, battery endurance and wet-use durability against documented acceptance criteria.
+- **Evidence review** Check the applicability and current scope of IS 17526, IEC 62471-6, IEC 60335-2-109 and IS 16046 with qualified reviewers. Confirm labeling and battery waste obligations.
+- **Release decision** Keep performance claims unpublished until the team has approved test reports, model identifiers and exact wording.
 
 ---
 
@@ -98,12 +88,12 @@
 | Landed Manufacturing Cost (COGS - Bottle, Cap, Box) | ₹1,100 | 44.0% |
 | Fulfillment, Eco-Packaging & Surface Courier | ₹225 | 9.0% |
 | Payment Gateway Fees (Razorpay / Cashfree ~2.5%) | ₹75 | 3.0% |
-| Warranty, Replacement & Spares Reserve (5% pool) | ₹200 | 8.0% |
+| Warranty, Replacement & Spares Reserve | ₹200 | 8.0% |
 | Target Customer Acquisition Cost (Blended Paid + Organic) | ₹500 | 20.0% |
 | **Net Contribution Margin** | **₹400** | **16.0%** |
 
 - **Break-Even CAC:** Up to **₹900** allowable CAC before fixed overheads.
-- **High-Margin Spares Flywheel:** Replacement gaskets (₹199, 70% margin) and backup caps (₹899, 45% margin) provide high-LTV recurring revenue.
+- **Spare parts scenario:** Replacement gaskets (₹199, 70% margin) and backup caps (₹899, 45% margin) are illustrative assumptions for repeat purchases.
 
 ---
 
@@ -149,13 +139,13 @@ A custom, high-performance, full-stack headless architecture built specifically 
   • 2 supplier quotes       • Optical interlock test • 80% gasket reseat    • <5% 30-day returns
   • Price testing pilot     • Battery drop test      • Blind odor study      • Positive contribution
 ```
-- **Current Milestone Achieved:** Gate 1 architecture & 50% core platform completed.
+- **Current milestone** The storefront and staff console are ready for local demonstrations.
 - **Next 60-Day Target:** Complete supplier sample procurement, lab safety verification, and gateway onboarding.
 
 ---
 
 ## Slide 12: Team Allocation & Workstream Roadmap
-Now onboarding project teammates to scale the remaining 50% across 4 core tracks:
+Four workstreams support the proposed pilot.
 
 ```
                                ┌─────────────────────────────┐

@@ -4,6 +4,9 @@ function integer(value, fallback) {
 
 export function getConfig(env = process.env) {
   const production = env.NODE_ENV === "production";
+  if (env.RAZORPAY_TEST_ONLY === "true" && !/^rzp_test_[A-Za-z0-9]+$/.test(env.RAZORPAY_KEY_ID || "")) {
+    throw new Error("Test checkout requires a Razorpay test key.");
+  }
   const rawOrigins = (env.FRONTEND_ORIGIN || env.CLIENT_URL || "http://localhost:3000")
     .split(",")
     .map((item) => item.trim())
@@ -52,8 +55,23 @@ export function getConfig(env = process.env) {
   };
 }
 
+export function gatewayConfigured(config) {
+  return Boolean(config.razorpayKeyId.trim() && config.razorpayKeySecret.trim());
+}
+
+export function webhookConfigured(config) {
+  return Boolean(config.razorpayWebhookSecret.trim() &&
+    ![config.razorpayKeySecret, config.accessSecret, config.refreshSecret, config.challengeSecret]
+      .includes(config.razorpayWebhookSecret));
+}
+
+// Only new orders depend on every checkout prerequisite. Disabling sales
+// must never prevent signed events or refunds for previous transactions.
 export function paymentsEnabled(config) {
-  return Boolean(config.razorpayKeyId && config.razorpayKeySecret);
+  return Boolean(config.mongoUri && config.pinPrefixes.length && authConfigured(config) &&
+    gatewayConfigured(config) && webhookConfigured(config) &&
+    ![config.accessSecret, config.refreshSecret, config.challengeSecret].includes(config.razorpayKeySecret) &&
+    (!config.production || config.frontendOrigins.every((origin) => origin.startsWith("https://"))));
 }
 
 export function authConfigured(config) {

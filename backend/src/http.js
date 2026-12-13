@@ -23,7 +23,7 @@ export function requestLogger(req, res, next) {
       level: res.statusCode >= 500 ? "error" : "info",
       requestId: req.requestId,
       method: req.method,
-      path: req.originalUrl,
+      path: req.originalUrl.split("?")[0].replace(/(\/orders\/track\/).+/, "$1[redacted]"),
       status: res.statusCode,
       durationMs: Date.now() - start
     }));
@@ -71,12 +71,13 @@ export function handleError(error, req, res, next) {
       message: "Check the fields and try again.",
       details: error.issues.map((issue) => ({ field: issue.path.join("."), message: issue.message }))
     };
-  } else if (error.type === "entity.parse.failed" || error.type === "entity.too.large") {
+  } else if (error.type === "entity.parse.failed" || error.type === "entity.too.large" ||
+             error.type === "encoding.unsupported" || error.type === "charset.unsupported") {
     status = error.status;
     result = { code: "INVALID_BODY", message: "Provide a valid JSON request body within the size limit." };
   } else if (error.name === "ValidationError" || error.name === "CastError") {
     status = 400;
-    result = { code: "INVALID_INPUT", message: error.name === "ValidationError" ? error.message : "Invalid identifier." };
+    result = { code: "INVALID_INPUT", message: error.name === "ValidationError" ? "Check the submitted values." : "Invalid identifier." };
   } else if (error.code === 11000) {
     status = 409;
     result = { code: "CONFLICT", message: "The record conflicts with an existing entry." };

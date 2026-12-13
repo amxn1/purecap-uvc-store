@@ -1,5 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import { Shell } from "@/components/shell";
+import "@fontsource/poppins/latin-400.css";
+import "@fontsource/poppins/latin-500.css";
+import "@fontsource/poppins/latin-600.css";
+import "@fontsource/poppins/latin-700.css";
 import "./globals.css";
 import "./storefront-polish.css";
 import "./account-polish.css";
@@ -21,7 +25,7 @@ export const metadata: Metadata = {
     "PureCap UV-C water bottle",
     "UV-C insulated stainless steel bottle India",
     "closed-cap UV-C water bottle",
-    "self-cleaning insulated bottle India",
+    "insulated bottle with removable gasket",
   ],
   metadataBase: new URL(site),
   manifest: "/manifest.webmanifest",
@@ -61,10 +65,10 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     url: site,
     logo: new URL("/icons/icon-512.png", site).href,
     email: "support@purecap.store",
-    description: "India-first D2C hydration brand building vacuum-insulated stainless-steel bottles with a closed-cap UV-C hygiene cycle and replaceable spares.",
+    description: "India-first D2C hydration brand building vacuum-insulated stainless-steel bottles with a closed-cap UV-C cycle and replaceable spares.",
     knowsAbout: [
       "UV-C insulated water bottle",
-      "Closed-cap UV-C bottle safety interlock",
+      "Closed-cap UV-C bottle design",
       "Vacuum-insulated stainless steel bottle India",
     ],
     contactPoint: {

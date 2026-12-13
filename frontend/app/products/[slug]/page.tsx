@@ -8,7 +8,7 @@ import { ProductVisual } from "@/components/product-visual";
 import { ReviewPanel } from "@/components/review-panel";
 import { getProduct, getReviews, listProducts } from "@/lib/catalog";
 
-type Props = { params: Promise<{ slug: string }> };
+type Props = { params: Promise<{ slug: string }>; searchParams: Promise<{ variant?: string | string[] }> };
 export const revalidate = 300;
 
 export async function generateStaticParams() {
@@ -44,13 +44,18 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   };
 }
 
-export default async function ProductPage({ params }: Props) {
+export default async function ProductPage({ params, searchParams }: Props) {
   const { slug } = await params;
   const product = await getProduct(slug);
   if (!product) notFound();
   const reviews = await getReviews(product);
   const related = product.relatedProducts.filter((item) => typeof item !== "string");
-  const featuredProduct = product.isDemo && slug === "purecap-one" ? {
+  const { variant } = await searchParams;
+  const chosen = product.variants.find((item) => item.id === variant);
+  const featuredProduct = chosen ? {
+    ...product,
+    variants: [chosen, ...product.variants.filter((item) => item.id !== chosen.id)],
+  } : product.isDemo && slug === "purecap-one" ? {
     ...product,
     gallery: [...product.gallery, { url: "/images/purecap-cap.webp", alt: "Close-up of the PureCap bottle cap and its status light" }],
   } : product;

@@ -6,7 +6,7 @@ const providerEventSchema = new Schema({
   eventType: { type: String, required: true, trim: true, maxlength: 120 },
   providerOrderId: { type: String, trim: true, maxlength: 160 },
   providerPaymentId: { type: String, trim: true, maxlength: 160 },
-  payload: { type: Schema.Types.Mixed },
+  payloadHash: { type: String, match: /^[a-f0-9]{64}$/ },
   status: { type: String, enum: ['processed', 'ignored', 'failed'], default: 'processed', required: true },
   processedAt: { type: Date, default: Date.now },
 }, { timestamps: true })

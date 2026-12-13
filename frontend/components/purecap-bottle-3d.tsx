@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 
@@ -90,13 +90,17 @@ export function PureCapBottle3D({
   className,
 }: PureCapBottle3DProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const bodyMatRef = useRef<THREE.MeshPhysicalMaterial | null>(null);
-  const capMatRef = useRef<THREE.MeshPhysicalMaterial | null>(null);
   const targetColorRef = useRef(new THREE.Color(color));
   const activeRef = useRef(isActive);
   const scaleRef = useRef(scale);
-  const manualOpenRef = useRef<boolean | null>(true);
-  const [capState, setCapState] = useState<"auto" | "open" | "closed">("open");
+  const open = useRef(true);
+  const [capOpen, setCapOpen] = useState(true);
+  const [ready, setReady] = useState(false);
+
+  function toggle() {
+    open.current = !open.current;
+    setCapOpen(open.current);
+  }
 
   useEffect(() => {
     activeRef.current = isActive;
@@ -115,18 +119,20 @@ export function PureCapBottle3D({
     if (!host) return;
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
-    camera.position.set(0, 0.2, 11.2);
+    const camera = new THREE.PerspectiveCamera(showToggle ? 23 : 34, 1, 0.1, 100);
+    camera.position.set(0, 0.2, showToggle ? 16.8 : 11.2);
     camera.lookAt(0, 0.2, 0);
 
-    const renderer = new THREE.WebGLRenderer({
-      alpha: true,
-      antialias: true,
-      powerPreference: "high-performance",
-    });
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("webgl2", { alpha: true, antialias: true });
+    if (!context) return;
+    const renderer = new THREE.WebGLRenderer({ canvas, context, alpha: true, antialias: true });
+    const visibility = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; });
+    let visible = true;
+    visibility.observe(host);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = showToggle ? 0.64 : 1.05;
     renderer.domElement.style.width = "100%";
     renderer.domElement.style.height = "100%";
     renderer.domElement.style.display = "block";
@@ -134,8 +140,12 @@ export function PureCapBottle3D({
 
     // Studio softbox environment reflections
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const room = new RoomEnvironment();
+    const environment = pmrem.fromScene(room, 0.04);
+    const envTex = environment.texture;
+    room.dispose();
     scene.environment = envTex;
+    if (showToggle) scene.environmentIntensity = 0.48;
 
     const syncSize = () => {
       const w = Math.max(1, host.clientWidth);
@@ -153,14 +163,14 @@ export function PureCapBottle3D({
     scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(0xfff8eb, 1.85);
-    keyLight.position.set(4.5, 6.5, 5.5);
+    keyLight.position.set(showToggle ? -4.5 : 4.5, 6.5, 5.5);
     scene.add(keyLight);
 
     const rimLight = new THREE.DirectionalLight(0xdbeafe, 1.35);
     rimLight.position.set(-5.0, 3.0, -4.0);
     scene.add(rimLight);
 
-    const fillLight = new THREE.DirectionalLight(0xffffff, 0.55);
+    const fillLight = new THREE.DirectionalLight(0xffffff, showToggle ? 0.12 : 0.55);
     fillLight.position.set(0, -3.5, 4.0);
     scene.add(fillLight);
 
@@ -193,9 +203,6 @@ export function PureCapBottle3D({
       bumpScale: 0.006,
       envMapIntensity: 0.9,
     });
-    bodyMatRef.current = bodyMat;
-    capMatRef.current = capMat;
-
     const steelMat = new THREE.MeshPhysicalMaterial({
       color: 0xe2e7ea,
       roughness: 0.22,
@@ -243,6 +250,7 @@ export function PureCapBottle3D({
     });
     const decalMesh = new THREE.Mesh(decalGeo, decalMat);
     decalMesh.position.y = -1.12;
+    decalMesh.visible = !showToggle;
     bottleRoot.add(decalMesh);
 
     // 2. Brushed Stainless Steel Neck & Helical Screw Threads
@@ -294,7 +302,7 @@ export function PureCapBottle3D({
 
     // 3. UV-C Cap Group
     const capGroup = new THREE.Group();
-    const capSeatedY = 1.41;
+    const capSeatedY = 1.67;
     capGroup.position.set(0, capSeatedY, 0);
     bottleRoot.add(capGroup);
 
@@ -403,24 +411,20 @@ export function PureCapBottle3D({
     uvcRing.position.y = -0.27;
     capGroup.add(uvcRing);
 
-    const uvcLight = new THREE.PointLight(0x8b5cf6, 0, 3.4);
-    uvcLight.position.set(0, -0.45, 0);
-    capGroup.add(uvcLight);
-
-    // Interactive 360° multi-axis drag rotation + click-to-toggle cap
+    // An open cap is inactive.
+    uvcRingMat.emissiveIntensity = 0;
+    quartzMat.emissiveIntensity = 0;
+    chipMat.emissiveIntensity = 0;
     let isDragging = false;
     let dragDistance = 0;
     let lastX = 0;
     let lastY = 0;
-    let targetRotY = 0.28;
-    let targetRotX = 0.1;
-    let curRotY = 0.28;
-    let curRotX = 0.1;
+    let targetRotY = 0;
+    let targetRotX = showToggle ? -0.365 : 0.1;
+    let curRotY = targetRotY;
+    let curRotX = targetRotX;
     let userRotated = false;
-    let curLift = 1;
-    let curSpin = Math.PI * 2;
-    let curCapTilt = 0.85;
-    let curCapTiltZ = -0.28;
+    let curLift = open.current ? 1 : 0;
     let curScale = scaleRef.current;
 
     const onPointerDown = (e: PointerEvent) => {
@@ -456,11 +460,7 @@ export function PureCapBottle3D({
       } catch {
         // ignore if not captured
       }
-      if (dragDistance < 6) {
-        const nextOpen = manualOpenRef.current === null ? true : !manualOpenRef.current;
-        manualOpenRef.current = nextOpen;
-        setCapState(nextOpen ? "open" : "closed");
-      }
+      if (e.type === "pointerup" && dragDistance < 6) toggle();
     };
 
     host.addEventListener("pointerdown", onPointerDown);
@@ -469,122 +469,51 @@ export function PureCapBottle3D({
     host.addEventListener("pointercancel", onPointerUp);
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const smooth = (x: number) => {
-      const c = Math.max(0, Math.min(1, x));
-      return c * c * (3 - 2 * c);
-    };
-
     let raf = 0;
     let initialRendered = false;
     const startTime = performance.now();
-
     const animate = (now: number) => {
       raf = requestAnimationFrame(animate);
-      if (!activeRef.current && initialRendered) return;
-      initialRendered = true;
-
-      const elapsed = (now - startTime) / 1000;
-
-      if (reducedMotion) {
-        capGroup.position.y = capSeatedY + 0.95;
-        capGroup.rotation.set(0.95, 0, 0);
-        uvcLight.intensity = 2.0;
-        renderer.render(scene, camera);
-        return;
-      }
-
-      const cycle = elapsed % 8.5;
-      let targetLift = 0;
-      let targetSpin = 0;
-      let targetCapTilt = 0;
-      let targetCapTiltZ = 0;
-      let uvcPower = 0.4;
-      let ledPulse = 1.0;
-
-      if (manualOpenRef.current === true) {
-        targetLift = 1;
-        targetSpin = Math.PI * 2;
-        targetCapTilt = 0.85;
-        targetCapTiltZ = -0.28;
-        uvcPower = 2.6 + Math.sin(elapsed * 5) * 0.5;
-      } else if (manualOpenRef.current === false) {
-        targetLift = 0;
-        targetSpin = 0;
-        targetCapTilt = 0;
-        uvcPower = 0.2;
-        ledPulse = 1.4 + Math.sin(elapsed * 4) * 0.8;
-      } else {
-        if (cycle < 1.2) {
-          targetLift = 0;
-          targetCapTilt = 0;
-          ledPulse = 1.1 + Math.sin(elapsed * 3.5) * 0.5;
-        } else if (cycle < 2.8) {
-          const p = smooth((cycle - 1.2) / 1.6);
-          targetLift = p;
-          targetSpin = p * Math.PI * 2;
-          targetCapTilt = p * 0.25;
-          uvcPower = 0.5 + p * 1.8;
-        } else if (cycle < 5.6) {
-          const p = smooth(Math.min(1, (cycle - 2.8) / 0.8));
-          const back = cycle > 4.8 ? smooth((cycle - 4.8) / 0.8) : 0;
-          targetLift = 1;
-          targetSpin = Math.PI * 2;
-          targetCapTilt = 0.25 + (p - back) * 0.85;
-          uvcPower = 2.4 + Math.sin(elapsed * 6) * 0.5;
-        } else if (cycle < 7.1) {
-          const p = smooth((cycle - 5.6) / 1.5);
-          targetLift = 1 - p;
-          targetSpin = (1 - p) * Math.PI * 2;
-          targetCapTilt = (1 - p) * 0.25;
-          uvcPower = (1 - p) * 1.8 + 0.3;
-        } else {
-          targetLift = 0;
-          targetCapTilt = 0;
-          uvcPower = 0.3;
-          ledPulse = 2.2 + Math.sin((cycle - 7.1) * 10) * 1.2;
-        }
-      }
-
+      if ((!activeRef.current || !visible) && initialRendered) return;
+      const elapsed = reducedMotion ? 0 : (now - startTime) / 1000;
+      const ease = reducedMotion ? 1 : 0.16;
       if (!userRotated) {
-        targetRotY = 0.28 + Math.sin(elapsed * 0.55) * 0.14;
-        targetRotX = 0.1 + Math.sin(elapsed * 0.4) * 0.03;
+        targetRotY = Math.sin(elapsed * 0.55) * 0.14;
+        targetRotX = (showToggle ? -0.365 : 0.1) + Math.sin(elapsed * 0.4) * 0.03;
       }
+      curRotY += (targetRotY - curRotY) * ease;
+      curRotX += (targetRotX - curRotX) * ease;
+      curLift += (Number(open.current) - curLift) * ease;
+      curScale += (scaleRef.current - curScale) * ease;
+      const tintEase = reducedMotion ? 1 : 0.085;
+      bodyMat.color.lerp(targetColorRef.current, tintEase);
+      capMat.color.lerp(targetColorRef.current, tintEase);
 
-      curRotY += (targetRotY - curRotY) * 0.24;
-      curRotX += (targetRotX - curRotX) * 0.24;
-      curLift += (targetLift - curLift) * 0.26;
-      curSpin += (targetSpin - curSpin) * 0.26;
-      curCapTilt += (targetCapTilt - curCapTilt) * 0.26;
-      curCapTiltZ += (targetCapTiltZ - curCapTiltZ) * 0.26;
-      curScale += (scaleRef.current - curScale) * 0.22;
-      bodyMat.color.lerp(targetColorRef.current, 0.22);
-      capMat.color.lerp(targetColorRef.current, 0.22);
-
-      bottleRoot.scale.setScalar(curScale);
+      bottleRoot.scale.set(curScale * (showToggle ? 1.09 : 1), curScale, curScale);
       bottleRoot.position.y = -1.95 + 1.75 * curScale + Math.sin(elapsed * 1.5) * 0.04;
-      bottleRoot.rotation.y = curRotY;
-      bottleRoot.rotation.x = curRotX;
-
-      capGroup.position.y = capSeatedY + curLift * 1.05 + Math.sin(elapsed * 2.0) * 0.03 * curLift;
-      capGroup.position.x = curCapTiltZ * 0.22;
-      capGroup.position.z = curCapTilt * 0.18;
-      capGroup.rotation.y = curSpin;
-      capGroup.rotation.x = curCapTilt;
-      capGroup.rotation.z = curCapTiltZ;
-
-      uvcLight.intensity = uvcPower;
-      uvcRingMat.emissiveIntensity = 1.2 + uvcPower * 0.6;
-      quartzMat.emissiveIntensity = 0.25 + uvcPower * 0.22;
-      topLedMat.emissiveIntensity = ledPulse;
+      bottleRoot.rotation.set(curRotX, curRotY, 0);
+      capGroup.position.y = capSeatedY + curLift * (0.62 + Math.sin(elapsed * 2) * 0.03);
+      capGroup.rotation.set(0.16 * curLift, curLift * Math.PI * 2, -0.22 * curLift);
 
       renderer.render(scene, camera);
+      if (!initialRendered) {
+        setReady(true);
+        initialRendered = true;
+      }
     };
 
     raf = requestAnimationFrame(animate);
 
     return () => {
       cancelAnimationFrame(raf);
+      visibility.disconnect();
       ro.disconnect();
+      scene.traverse((object) => {
+        if (object instanceof THREE.Mesh) {
+          object.geometry.dispose();
+          object.material.dispose();
+        }
+      });
       host.removeEventListener("pointerdown", onPointerDown);
       host.removeEventListener("pointermove", onPointerMove);
       host.removeEventListener("pointerup", onPointerUp);
@@ -592,61 +521,34 @@ export function PureCapBottle3D({
       powderBump.dispose();
       brushedTex.dispose();
       labelTex.dispose();
-      envTex.dispose();
+      environment.dispose();
       pmrem.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === host) {
         host.removeChild(renderer.domElement);
       }
     };
-  }, []);
+  }, [showToggle]);
 
   return (
-    <div style={{ position: "relative", width: "100%", height: "100%" }}>
-      <div
-        ref={hostRef}
-        className={className}
-        title="Drag to rotate 360° · Click to open/close UV-C cap"
-        style={{
-          width: "100%",
-          height: "100%",
-          cursor: "grab",
-          touchAction: "none",
-          position: "relative",
-        }}
-      />
+    <div className="pc-render" style={{ "--finish": color } as CSSProperties}>
+      <div className="pc-object">
+        {!ready && (
+          <div className="pc-poster" data-open={capOpen} aria-hidden>
+            <span className="pc-sample pc-poster-body" />
+            <span className="pc-sample pc-poster-cap" />
+          </div>
+        )}
+        <div
+          ref={hostRef}
+          className={className}
+          title={ready ? "Drag to rotate · Click to open or close the cap" : undefined}
+          style={{ width: "100%", height: "100%", cursor: ready ? "grab" : "auto", touchAction: "pan-y", position: "relative" }}
+        />
+      </div>
       {showToggle && (
-        <button
-          type="button"
-          onPointerDown={(e) => e.stopPropagation()}
-          onPointerUp={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation();
-            const nextOpen = manualOpenRef.current === null ? true : !manualOpenRef.current;
-            manualOpenRef.current = nextOpen;
-            setCapState(nextOpen ? "open" : "closed");
-          }}
-          style={{
-            position: "absolute",
-            left: "50%",
-            bottom: "calc(-28 * var(--u))",
-            transform: "translateX(-50%)",
-            padding: "calc(7 * var(--u)) calc(14 * var(--u))",
-            borderRadius: "999px",
-            background: "rgba(255, 255, 255, 0.16)",
-            border: "1px solid rgba(255, 255, 255, 0.36)",
-            backdropFilter: "blur(8px)",
-            color: "#ffffff",
-            fontSize: "max(11px, calc(13 * var(--u)))",
-            fontWeight: 500,
-            letterSpacing: "0.04em",
-            whiteSpace: "nowrap",
-            cursor: "pointer",
-            pointerEvents: "auto",
-            textShadow: "0 1px 4px rgba(0, 0, 0, 0.2)",
-          }}
-        >
-          {capState === "open" ? "Close Cap" : "Drag 360° · Open UV-C Cap"}
+        <button type="button" className="pc-pill pc-toggle" onClick={toggle}>
+          {capOpen ? "Close Cap" : "Open Cap"}
         </button>
       )}
     </div>

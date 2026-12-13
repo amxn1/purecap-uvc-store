@@ -1,4 +1,4 @@
-const CACHE_VERSION = "purecap-pwa-v1";
+const CACHE_VERSION = "purecap-pwa-v2";
 const PRECACHE_URLS = [
   "/icons/icon-192.png",
   "/icons/icon-512.png",
@@ -18,7 +18,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_VERSION).map((key) => caches.delete(key))))
+      .then((keys) => Promise.all(keys.filter((key) => key.startsWith("purecap-pwa-") && key !== CACHE_VERSION).map((key) => caches.delete(key))))
       .then(() => self.clients.claim()),
   );
 });
@@ -64,11 +64,17 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (request.mode === "navigate") {
+  // Only public, query-free pages are eligible for offline navigation.
+  // Tracking links, reset tokens and checkout must never enter CacheStorage.
+  const publicPage = !url.search && (
+    ["/", "/shop", "/care", "/about", "/contact", "/help", "/shipping-returns", "/how-it-works", "/privacy"].includes(url.pathname)
+    || /^\/products\/[a-z0-9-]+$/.test(url.pathname)
+  );
+  if (request.mode === "navigate" && publicPage) {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.ok && !url.pathname.startsWith("/admin") && !url.pathname.startsWith("/account")) {
+          if (response.ok && !response.redirected && !/private|no-store/i.test(response.headers.get("Cache-Control") || "")) {
             const copy = response.clone();
             caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy)).catch(() => {});
           }

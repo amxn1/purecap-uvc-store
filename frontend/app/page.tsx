@@ -8,11 +8,11 @@ export const dynamic = "force-dynamic";
 const homeFaqs: [string, string][] = [
   [
     "What is PureCap and how does the UV-C cycle work?",
-    "PureCap is a vacuum-insulated stainless-steel water bottle for India starting at ₹2,299. Its USB-C rechargeable cap houses a 265–275 nm UV-C LED with an optical closure interlock so the manual cycle only runs when the cap is sealed tight on already potable drinking water.",
+    "PureCap is an insulated steel bottle concept with a manual, closed-cap UV-C cycle for already potable plain drinking water. Performance and safety testing are pending.",
   ],
   [
-    "How is PureCap safer and easier to maintain than typical smart bottles?",
-    "Unlike sealed electronic lids that become waste if a seal wears down, PureCap features a hand-removable food-grade silicone gasket for easy washing plus affordable modular replacement caps (~₹899) and gaskets (₹199).",
+    "How do I clean the bottle?",
+    "Remove the silicone gasket for washing. Clean the bottle, gasket and cap regularly according to the care guide.",
   ],
   [
     "Which bottle sizes and prices are available in India?",
@@ -20,25 +20,25 @@ const homeFaqs: [string, string][] = [
   ],
   [
     "Can PureCap purify unsafe or turbid river water?",
-    "No. PureCap is built to keep already potable plain drinking water (home RO, office dispensers, gym filters) fresh inside insulated steel. Always use potable plain water and wash the body, cap, and gasket regularly.",
+    "No. Use already potable plain water and wash the body, cap and gasket regularly.",
   ],
 ];
 
 export const metadata: Metadata = {
   title: "PureCap · Insulated UV-C Stainless Steel Water Bottle India",
-  description: "Shop PureCap vacuum-insulated steel bottles (350 mL, 500 mL, 750 mL) from ₹2,299 with a closed-cap UV-C hygiene cycle, washable silicone gasket, and spare caps across India.",
+  description: "Shop PureCap vacuum-insulated steel bottles (350 mL, 500 mL, 750 mL) from ₹2,299 with a closed-cap UV-C cycle, washable silicone gasket, and spare caps across India.",
   alternates: { canonical: "/" },
   openGraph: {
     type: "website",
     url: "/",
     title: "PureCap · Insulated UV-C Stainless Steel Water Bottle India",
-    description: "One-touch closed-cap UV-C hygiene inside double-wall stainless steel, built to wash and repair in India.",
+    description: "One-touch closed-cap UV-C design inside double-wall stainless steel, built to wash and repair in India.",
     images: [{ url: "/images/purecap-hero.webp", width: 1200, height: 630, alt: "PureCap insulated UV-C stainless-steel bottle" }],
   },
   twitter: {
     card: "summary_large_image",
     title: "PureCap · Insulated UV-C Water Bottle India",
-    description: "Double-wall steel bottles from ₹2,299 with closed-cap UV-C hygiene and modular spares.",
+    description: "Double-wall steel bottles from ₹2,299 with closed-cap UV-C design and modular spares.",
     images: ["/images/purecap-hero.webp"],
   },
 };
@@ -95,10 +95,10 @@ export default async function Home() {
       <BottleHeroSlider initialProducts={data} homeContent={homeContent} />
 
       <section className="sr-only" aria-label="PureCap overview, bottle models, and answers">
-        <h1>PureCap — Vacuum-Insulated UV-C Stainless Steel Water Bottle (India)</h1>
+        <h2>PureCap — Vacuum-Insulated UV-C Stainless Steel Water Bottle (India)</h2>
         <p>
           {homeContent?.hero?.description ||
-            "Everyday clean hydration with a one-touch, closed-cap 265–275 nm UV-C cycle, optical closure interlock, double-wall stainless steel keeping water cold for 12+ hours, removable silicone gasket, and affordable spare caps."}
+            "An insulated steel bottle for already potable drinking water, with a removable gasket and a manual closed-cap UV-C cycle."}
         </p>
 
         <h2>PureCap Bottle Lineup</h2>

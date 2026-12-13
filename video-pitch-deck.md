@@ -15,7 +15,7 @@
 
 ### Slide 2 · The Problem (0:15 – 0:40)
 * **On-Slide Text:**
-  * Urban commuters and desk workers refill from trusted RO/office water—yet reusable bottles still develop **stale odor** and **biofilm** inside narrow caps and seals.
+  * For commuters who refill from trusted sources, how easy is it to clean a reusable bottle’s cap and gasket?
   * Existing options fail in two ways:
     1. **Plain flasks (Borosil ~₹752):** Zero active hygiene.
     2. **Smart UV-C bottles (Ecoop ₹2,799 / Aqua Vault ₹6,399 / LARQ ₹17,900):** Either overpriced imports, gimmicky screens, or **unserviceable caps** (replacement lids cost up to 62% of the bottle).
@@ -23,9 +23,9 @@
 ### Slide 3 · The PureCap One Solution (0:40 – 1:10)
 * **Visual:** Live click on `/products/purecap-one` rotating the 3D bottle, switching sizes (`350 mL` / `500 mL` / `750 mL`) and colorways (`Forest`, `Slate`, `Yellow`, `Rose`).
 * **On-Slide Text:**
-  * **One-Touch Closed-Cap UV-C:** Manual 265–275 nm cycle with optical interlock lockout (only fires when fully sealed).
-  * **Built to Wash & Repair:** Hand-removable food-grade silicone gasket + affordable modular spare caps (~₹899) & gaskets (₹199).
-  * **USB-C Rechargeable:** 25+ cycles per charge, 12+ hours cold retention (<12°C), and honest potable-water positioning.
+  * **One-Touch Closed-Cap UV-C:** Proposed manual cycle for a fully closed cap. Safety verification is pending.
+  * **Built to Wash & Repair:** Planned removable silicone gasket and replacement caps (~₹899) & gaskets (₹199).
+  * **USB-C Rechargeable:** Engineering targets include 25 completed cycles per charge and 12 hours of cold retention. Both require testing.
 
 ### Slide 4 · Market Opportunity & Positioning (1:10 – 1:30)
 * **On-Slide Text:**
@@ -33,7 +33,7 @@
   * **TAM:** ₹3,800 Cr (Urban insulated steel & thermal bottles)
   * **SAM:** ₹650 Cr (Mid-to-premium & smart hydration across Tier-1/Metro)
   * **3-Year SOM Target:** ₹18–25 Cr (60,000–80,000 units)
-  * **Sweet-Spot Pricing:** **₹2,999**—7% above Ecoop for serviceable design & safety compliance, ~6× cheaper than imported LARQ.
+  * **Sweet-Spot Pricing:** **₹2,999**—7% above Ecoop for the proposed serviceable design, ~6× cheaper than imported LARQ.
 
 ### Slide 5 · Live Product Demo: Storefront & Direct PWA App (1:30 – 2:05)
 * **Visual:** Screen recording of:
@@ -72,14 +72,14 @@
 
 ## 2. Full 3-Minute Spoken Video Script (Teleprompter Ready)
 
-> **0:00 – 0:15 | Hook & Title (Show Slide 1 / Live 3D Bottle Hero on `localhost:3000`)**  
-> "Welcome to **PureCap**—an India-first D2C hydration brand built around a simple daily frustration. Look at the reusable bottle on your desk right now: even when you only fill it with clean RO water, within days the cap and rubber seal trap odor and slimy biofilm."
+> **0:00 – 0:15 (3D Hero)** "Think about the last time you cleaned your water bottle. Could you reach the cap threads and remove the gasket? That everyday task inspired PureCap."
+> "Welcome to **PureCap**. If you refill your bottle at home or at work, how often do you take out the gasket and clean the threads inside the lid? We’re exploring whether a bottle designed around that routine could make everyday care easier."
 
 > **0:15 – 0:40 | Problem & Market Gap (Show Slide 2)**  
 > "Today, urban Indian commuters have three bad options. A standard ₹750 Borosil flask gives zero active hygiene. Imported smart bottles like LARQ cost ₹14,000 to ₹18,000. And local ₹2,800 UV-C bottles pack in distracting temperature screens—while making the electronic cap impossible to service or replace. When a seal wears out or a cap fails, the whole bottle becomes e-waste."
 
 > **0:40 – 1:10 | The Solution (Show Slide 3 / Live `/products/purecap-one` 3D Demo)**  
-> "PureCap One solves this by focusing ruthlessly on everyday care at a **₹2,999** sweet spot. It's a 500 mL double-wall vacuum-insulated stainless-steel bottle that keeps water cold for 12+ hours, paired with a single-button, USB-C rechargeable UV-C cap. Press once when the cap is sealed tight, and an optical interlock triggers a safe, closed-cap UV-C cycle. Even better: the food-grade gasket pops out for easy hand-washing, and both gaskets and replacement caps are sold separately as affordable spares."
+> "We’re testing a ₹2,999 price for PureCap One, a proposed 500 mL insulated steel bottle for already potable drinking water. The design combines a removable gasket with a rechargeable UV-C cap. Our next step is to test the closed-cap cycle, battery life and insulation on the finished bottle. Regular washing remains essential."
 
 > **1:10 – 1:30 | Market Opportunity (Show Slide 4)**  
 > "India's reusable drinkware market is a ₹3,800 crore opportunity, with a ₹650 crore urban mid-to-premium serviceable segment. Capturing just 60,000 to 80,000 units over three years represents an ₹18 to ₹25 crore D2C business—backed by strong unit economics."
@@ -102,7 +102,7 @@
 ## 3. 60-Second Short Cut (If Time Limit Is 1 Minute)
 
 > **0:00 – 0:15 (3D Hero):** "Most reusable bottles smell stale within days because bacteria and biofilm build up in the cap and seal. Plain flasks don't sanitize, imported UV-C bottles cost ₹18,000, and budget smart bottles aren't repairable."  
-> **0:15 – 0:30 (Product Page 3D Cap Toggle):** "Meet **PureCap One** at **₹2,999**: a 500 mL vacuum-insulated steel bottle with a one-touch, USB-C closed-cap UV-C cycle, an optical safety lockout, a removable washable gasket, and affordable spare caps—delivering a 16% contribution margin per unit."  
+> **0:15 – 0:30 (Product Page 3D Cap Toggle)** "PureCap One is a 500 mL insulated bottle concept for already potable water. It pairs a removable gasket with a proposed closed-cap UV-C cycle. We’re testing a price of ₹2,999 and planning independent safety verification."
 > **0:30 – 0:50 (PWA Install + Admin):** "We've already engineered the full-stack Next.js and Express platform—complete with an interactive 3D storefront, direct **PWA installation** across Android, Windows, Mac, and iPhone, and an operations console tracking inventory lots, spares, batch quality holds, and analytics."  
 > **0:50 – 1:00 (Roadmap):** "Next up: customer price validation, BIS and IEC safety lab certification, and our 50-unit paid pilot. Thanks!"
 

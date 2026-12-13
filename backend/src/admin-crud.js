@@ -1,3 +1,4 @@
+import { releaseExpiredReservations } from "./reservations.js";
 import { createHash } from "node:crypto";
 import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
@@ -168,6 +169,7 @@ export function adminCrudHandlers(config) {
     // Inventory
     async listInventory(req, res) {
       assertDbReady();
+      await releaseExpiredReservations();
       const kindQuery = req.query?.kind;
       const filter = kindQuery === "sellable" || kindQuery === "spare"
         ? { kind: kindQuery === "sellable" ? { $ne: "spare" } : "spare" }
@@ -369,7 +371,7 @@ export function adminCrudHandlers(config) {
       const updated = await Review.findByIdAndUpdate(
         req.params.id,
         { $set: { status, moderatedBy: req.user._id, moderatedAt: new Date() } },
-        { new: true }
+        { returnDocument: "after" }
       ).lean();
       if (!updated) throw new ApiError(404, "REVIEW_NOT_FOUND", "Review not found.");
       await syncProductRating(updated.productId);
@@ -403,7 +405,7 @@ export function adminCrudHandlers(config) {
       const user = await User.findOneAndUpdate(
         { _id: req.params.id, accountType: "customer" },
         { $set: { blockedAt: blocked ? now : null } },
-        { new: true }
+        { returnDocument: "after" }
       ).lean();
       if (!user) throw new ApiError(404, "USER_NOT_FOUND", "Customer not found.");
       if (blocked) {
@@ -425,7 +427,7 @@ export function adminCrudHandlers(config) {
       const doc = await HomepageContent.findOneAndUpdate(
         { key: "home" },
         { $set: { draft, updatedBy: req.user._id } },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: "after" }
       ).lean();
       await recordAudit(req, { action: "content.home.draft", targetType: "HomepageContent", targetId: doc._id, metadata: { hasHero: Boolean(draft.hero), testimonialsCount: draft.testimonials?.length ?? 0 } });
       return send(res, { draft: doc.draft, published: doc.published });
@@ -480,7 +482,7 @@ export function adminCrudHandlers(config) {
         ...(input.permissions ? { permissions: input.permissions } : {}),
         ...(input.blocked !== undefined ? { blockedAt: input.blocked ? new Date() : null } : {}),
       };
-      const updated = await User.findOneAndUpdate({ _id: req.params.id, accountType: "staff" }, { $set: update }, { new: true }).lean();
+      const updated = await User.findOneAndUpdate({ _id: req.params.id, accountType: "staff" }, { $set: update }, { returnDocument: "after" }).lean();
       if (!updated) throw new ApiError(404, "USER_NOT_FOUND", "Staff member not found.");
       if (input.blocked) {
         await RefreshSession.updateMany({ userId: updated._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
@@ -533,7 +535,7 @@ export function adminCrudHandlers(config) {
     async patchSupport(req, res) {
       assertDbReady();
       const input = ticketPatch.parse(req.body);
-      const updated = await SupportTicket.findByIdAndUpdate(req.params.id, { $set: input }, { new: true }).lean();
+      const updated = await SupportTicket.findByIdAndUpdate(req.params.id, { $set: input }, { returnDocument: "after" }).lean();
       if (!updated) throw new ApiError(404, "TICKET_NOT_FOUND", "Support ticket not found.");
       await recordAudit(req, { action: "support.update", targetType: "SupportTicket", targetId: updated._id, metadata: input });
       return send(res, { id: String(updated._id), status: updated.status, resolution: updated.resolution });

@@ -82,7 +82,8 @@ function assertAuthReady(config) {
 export function requireOrigin(config) {
   const allowed = config.frontendOrigins?.length ? config.frontendOrigins : [config.frontendOrigin];
   return function checkOrigin(req, _res, next) {
-    if (req.get("Origin") && !allowed.includes(req.get("Origin"))) {
+    const origin = req.get("Origin");
+    if ((config.production && !origin) || (origin && !allowed.includes(origin))) {
       return next(new ApiError(403, "ORIGIN_NOT_ALLOWED", "Request origin is not allowed."));
     }
     next();
@@ -237,7 +238,7 @@ function refreshHandlers(router, config, audience) {
     const expiresAt = new Date(payload.exp * 1000);
     const nextToken = refreshToken(config, user._id, audience, payload.sid, expiresAt);
     const session = await RefreshSession.findOneAndUpdate({ ...query, tokenHash: tokenHash(suppliedToken) },
-      { $set: { tokenHash: tokenHash(nextToken) } }, { new: true });
+      { $set: { tokenHash: tokenHash(nextToken) } }, { returnDocument: "after" });
     if (!session) {
       await RefreshSession.updateOne(query, { $set: { revokedAt: new Date() } });
       res.clearCookie(cookie.name, cookie.options);
@@ -282,7 +283,7 @@ async function consume(config, id, secret, purposes) {
   const active = { _id: id, purpose: { $in: purposes }, attempts: { $lt: maximumAttempts },
     consumedAt: null, expiresAt: { $gt: new Date() } };
   const challenge = await AuthChallenge.findOneAndUpdate({ ...active, userId: { $ne: null }, secretHash: digest },
-    { $set: { consumedAt: new Date() } }, { new: true });
+    { $set: { consumedAt: new Date() } }, { returnDocument: "after" });
   if (challenge) return challenge;
   await AuthChallenge.updateOne({ ...active, secretHash: { $ne: digest } }, { $inc: { attempts: 1 } });
   throw new ApiError(401, "INVALID_CHALLENGE", "The verification code is invalid or expired.");

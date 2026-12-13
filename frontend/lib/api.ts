@@ -1,3 +1,5 @@
+import { apiBaseUrl } from "./api-base";
+
 export type PageMeta = { page: number; limit: number; total: number };
 
 export class ApiError extends Error {
@@ -7,20 +9,6 @@ export class ApiError extends Error {
 }
 
 type Options = RequestInit & { token?: string; next?: { revalidate: number } };
-
-function withApiSuffix(baseUrl: string) {
-  const clean = baseUrl.replace(/\/$/, "");
-  return clean.endsWith("/api") ? clean : `${clean}/api`;
-}
-
-function apiBaseUrl() {
-  const publicBase = process.env.NEXT_PUBLIC_API_BASE_URL;
-  if (publicBase) return publicBase.replace(/\/$/, "");
-  if (typeof window !== "undefined") return "/api";
-  const internal = process.env.BACKEND_API_URL || process.env.NEXT_PUBLIC_SITE_URL;
-  if (internal) return withApiSuffix(internal);
-  return "http://localhost:5000/api";
-}
 
 async function request(path: string, options: Options) {
   const { token, ...init } = options;

@@ -5,12 +5,14 @@
   "type": "module",
   "main": "src/index.js",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18.0"
   },
   "scripts": {
     "dev": "node --watch --env-file-if-exists=.env src/server.js",
     "start": "node --env-file-if-exists=.env src/server.js",
     "seed": "node --env-file-if-exists=.env src/seed.js",
+    "dev:payments": "node --env-file=.env src/local-payments.js",
+    "check:payments": "node --env-file-if-exists=.env src/check-payments.js",
     "test": "node --test"
   },
   "dependencies": {
@@ -21,10 +23,10 @@
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.19.0",
-    "zod": "^3.25.0"
+    "mongoose": "^9.13.4",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "mongodb-memory-server": "^11.4.0"
+    "mongodb-memory-server": "^12.0.0"
   }
 }

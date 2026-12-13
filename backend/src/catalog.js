@@ -1,3 +1,4 @@
+import { releaseExpiredReservations } from "./reservations.js";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { recordAudit } from "./audit.js";
@@ -117,6 +118,7 @@ function demoMatches(input) {
 
 export async function withAvailability(variants) {
   if (!variants.length) return [];
+  await releaseExpiredReservations();
   const ids = variants.map((variant) => variant._id);
   const lots = await Inventory.aggregate([
     { $match: { variantId: { $in: ids }, status: "available", kind: { $ne: "spare" } } },
@@ -238,7 +240,7 @@ export function catalogHandlers(config) {
       const [result] = await Product.aggregate([
         { $match: match },
         { $lookup: { from: Variant.collection.name, localField: "_id", foreignField: "productId",
-          pipeline: [{ $match: variantQuery(input) }], as: "variants" } },
+          pipeline: [{ $match: variantQuery(input) }, { $sort: { pricePaise: 1, _id: 1 } }], as: "variants" } },
         { $match: { "variants.0": { $exists: true } } },
         { $set: { sortPrice: { $min: "$variants.pricePaise" } } },
         { $facet: {
@@ -329,7 +331,8 @@ export function catalogHandlers(config) {
       const serviceable = Boolean(input.pinCode && config.pinPrefixes.some((prefix) => input.pinCode.startsWith(prefix)));
       const shippingPaise = serviceable && items.length ? config.shippingFeePaise : 0;
       return send(res, { items, subtotalPaise, discountPaise, shippingPaise, totalPaise: subtotalPaise - discountPaise + shippingPaise,
-        currency: "INR", serviceable, shippingPending: !input.pinCode, paymentsEnabled: paymentsEnabled(config) });
+        currency: "INR", serviceable, shippingPending: !input.pinCode, paymentsEnabled: paymentsEnabled(config),
+        testMode: config.razorpayKeyId.startsWith("rzp_test_") });
     },
 
     async adminList(_req, res) {

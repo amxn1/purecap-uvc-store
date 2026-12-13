@@ -29,10 +29,10 @@ const catalogSeeds = [
     slug: "purecap-pro",
     title: "PureCap Pro",
     shortDescription: "High-capacity 750 mL insulated UV-C bottle built for long travel and trails.",
-    description: "Extra capacity with 24-hour cold retention and a closed-cap UV-C cycle for long commutes, flights, and outdoor days with potable water.",
+    description: "Extra capacity with a closed-cap UV-C cycle for long commutes, flights, and outdoor days with potable water.",
     backdropColor: "#9EB4C7",
     gallery: [{ url: "/images/purecap-hero.webp", alt: "Slate blue PureCap Pro bottle" }],
-    specs: { Capacity: "750 mL nominal", Body: "Vacuum-insulated stainless steel", Charging: "USB-C fast charge", Cycle: "Manual with cap fully seated" },
+    specs: { Capacity: "750 mL nominal", Body: "Vacuum-insulated stainless steel", Charging: "USB-C", Cycle: "Manual with cap fully seated" },
     sku: "PC-PRO-750-SLATE",
     capacityMl: 750,
     color: "Slate",
@@ -45,7 +45,7 @@ const catalogSeeds = [
     slug: "purecap-mini",
     title: "PureCap Mini",
     shortDescription: "Compact 350 mL insulated UV-C bottle sized for everyday totes and daypacks.",
-    description: "Lightweight pocket-friendly hydration with a one-touch UV-C cap and leakproof silicone gasket for daily city refills.",
+    description: "Lightweight pocket-friendly hydration with a one-touch UV-C cap and removable silicone gasket for daily city refills.",
     backdropColor: "#E8D494",
     gallery: [{ url: "/images/purecap-hero.webp", alt: "Sunburst yellow PureCap Mini bottle" }],
     specs: { Capacity: "350 mL nominal", Body: "Vacuum-insulated stainless steel", Charging: "USB-C", Cycle: "Manual with cap fully seated" },
@@ -61,7 +61,7 @@ const catalogSeeds = [
     slug: "purecap-go",
     title: "PureCap Go",
     shortDescription: "Balanced 500 mL everyday bottle with slim grip finish and USB-C UV-C cap.",
-    description: "Built for cup-holders, gym lockers, and flights, keeping already potable drinking water fresh inside double-wall steel.",
+    description: "Built for cup-holders, gym lockers, and flights, with a double-wall steel body for already potable drinking water.",
     backdropColor: "#E3A9B4",
     gallery: [{ url: "/images/purecap-hero.webp", alt: "Dusty rose PureCap Go bottle" }],
     specs: { Capacity: "500 mL nominal", Body: "Vacuum-insulated stainless steel", Charging: "USB-C", Cycle: "Manual with cap fully seated" },
@@ -90,7 +90,7 @@ async function ensureDemoCatalog() {
         usage: "Fill only from a source you already know is safe to drink.",
         care: "Wash and dry the bottle and cap according to the care instructions."
       }
-    }, { new: true, upsert: true, runValidators: true });
+    }, { returnDocument: "after", upsert: true, runValidators: true });
 
     const variant = await Variant.findOneAndUpdate({ sku: item.sku }, {
       $setOnInsert: {
@@ -103,7 +103,7 @@ async function ensureDemoCatalog() {
         currency: "INR",
         status: "active"
       }
-    }, { new: true, upsert: true, runValidators: true });
+    }, { returnDocument: "after", upsert: true, runValidators: true });
     if (!variant.productId.equals(product._id)) throw new Error(`SKU ${item.sku} belongs to a different product.`);
 
     await Inventory.updateOne({ variantId: variant._id, lotCode: item.lotCode }, {
@@ -164,7 +164,7 @@ async function ensureSuperAdmin() {
       passwordHash: await bcrypt.hash(adminPassword, 12),
       verifiedAt: new Date()
     }
-  }, { new: true, upsert: true, runValidators: true });
+  }, { returnDocument: "after", upsert: true, runValidators: true });
   if (user.accountType !== "staff" || user.role !== "super_admin") {
     throw new Error("The seed email is already assigned to a different account.");
   }

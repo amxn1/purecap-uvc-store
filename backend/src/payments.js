@@ -1,24 +1,25 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import mongoose from "mongoose";
 import { z } from "zod";
-import { recordAudit } from "./audit.js";
+import { cancelUnpaid, releaseExpiredReservations, reserveStock } from "./reservations.js";
+import { requestRefund, settleRefund } from "./refunds.js";
 import { requireRole } from "./auth.js";
-import { paymentsEnabled } from "./config.js";
+import { gatewayConfigured, paymentsEnabled, webhookConfigured } from "./config.js";
 import { ApiError, objectId, send } from "./http.js";
 import {
   Cart,
   Coupon,
-  Inventory,
   Order,
   PaymentAttempt,
   Product,
   ProviderEvent,
-  Refund,
   Reservation,
   Variant,
 } from "./models/index.js";
 import { dispatchOrderNotification } from "./notifications.js";
 import { createRazorpayClient, verifyCheckoutSignature, verifyWebhookSignature } from "./razorpay.js";
+
+export { releaseExpiredReservations };
 
 const addressSchema = z.object({
   name: z.string().trim().min(1).max(100),
@@ -37,14 +38,15 @@ const sessionSchema = z.object({
   }).strict()).min(1).max(20),
   shippingAddress: addressSchema,
   guestEmail: z.string().trim().toLowerCase().email().max(254).optional(),
+  expectedTotalPaise: z.number().int().nonnegative().optional(),
   couponCode: z.string().trim().min(1).max(40).optional(),
   idempotencyKey: z.string().trim().min(8).max(160),
 }).strict();
 
 const verifySchema = z.object({
   orderId: objectId,
-  razorpayOrderId: z.string().trim().min(1).max(160),
-  razorpayPaymentId: z.string().trim().min(1).max(160),
+  razorpayOrderId: z.string().regex(/^order_[a-zA-Z0-9_-]{1,154}$/),
+  razorpayPaymentId: z.string().regex(/^pay_[a-zA-Z0-9_-]{1,156}$/),
   razorpaySignature: z.string().trim().min(1).max(256),
 }).strict();
 
@@ -54,8 +56,10 @@ const refundSchema = z.object({
   idempotencyKey: z.string().trim().min(4).max(160).optional(),
 }).strict();
 
-function assertPaymentsReady(config) {
-  if (!paymentsEnabled(config)) {
+function assertPaymentsReady(config, operation = "gateway") {
+  const enabled = operation === "checkout" ? paymentsEnabled(config)
+    : operation === "webhook" ? webhookConfigured(config) : gatewayConfigured(config);
+  if (!enabled) {
     throw new ApiError(503, "PAYMENTS_DISABLED", "Online payments are not enabled.");
   }
   if (mongoose.connection.readyState !== 1) {
@@ -89,175 +93,87 @@ function signGuestTrackingToken(config, orderId, email) {
   return `${payload}.${sig}`;
 }
 
-async function releaseReservationLots(reservation, status, session = null) {
-  for (const line of reservation.lines || []) {
-    await Inventory.updateOne(
-      { _id: line.inventoryId, reserved: { $gte: line.quantity } },
-      {
-        $inc: { reserved: -line.quantity },
-        $push: {
-          movements: {
-            orderId: reservation.orderId,
-            kind: "release",
-            quantity: line.quantity,
-            reason: status === "expired" ? "Reservation expired" : "Unpaid checkout released",
-          },
-        },
-      },
-      session ? { session } : undefined,
-    );
+function paymentMismatch() {
+  return new ApiError(422, "PAYMENT_MISMATCH", "Payment details do not match this order.");
+}
+
+async function reconcileCapture(payment, session, expectedOrderId) {
+  const attempt = await PaymentAttempt.findOne({ providerOrderId: payment.order_id }).session(session);
+  const order = attempt && await Order.findById(attempt.orderId).session(session);
+  if (!order) throw new ApiError(503, "ORDER_UNAVAILABLE", "Payment record is not available yet.");
+  if ((expectedOrderId && !order._id.equals(expectedOrderId)) ||
+      payment.amount !== order.totalPaise || payment.currency !== order.currency ||
+      payment.status !== "captured" || payment.captured === false) throw paymentMismatch();
+
+  // Once captured, later events must never undo a refund or clear a new cart.
+  if (["paid", "partially_refunded", "refunded"].includes(order.paymentStatus)) {
+    if (attempt.providerPaymentId !== payment.id) throw paymentMismatch();
+    return { order, changed: false };
   }
-}
 
-async function restoreCouponRedemption(orderId, couponCode) {
-  if (!couponCode) return;
-  await Coupon.updateOne(
-    { code: couponCode, "redemptions.orderId": orderId, redeemedCount: { $gt: 0 } },
-    {
-      $inc: { redeemedCount: -1 },
-      $pull: { redemptions: { orderId } },
-    },
-  );
-}
-
-/**
- * Atomically expire overdue unpaid reservations and restore their reserved inventory.
- */
-export async function releaseExpiredReservations() {
-  if (mongoose.connection.readyState !== 1) return 0;
+  const reservation = await Reservation.findOne({ orderId: order._id }).session(session);
   const now = new Date();
-  let released = 0;
-  for (;;) {
-    const expired = await Reservation.findOneAndUpdate(
-      { status: "active", expiresAt: { $lte: now } },
-      { $set: { status: "expired", releasedAt: now } },
-      { new: true },
-    );
-    if (!expired) break;
-    await releaseReservationLots(expired, "expired");
-    const expiredOrder = await Order.findOneAndUpdate(
-      { _id: expired.orderId, paymentStatus: { $in: ["unpaid", "pending"] } },
-      {
-        $set: { paymentStatus: "failed", fulfillmentStatus: "cancelled" },
-        $push: { statusHistory: { status: "cancelled", at: now, note: "Payment window expired; stock released" } },
-      },
-      { new: true },
-    ).lean();
-    await restoreCouponRedemption(expired.orderId, expiredOrder?.couponCode);
-    await PaymentAttempt.updateMany(
-      { orderId: expired.orderId, status: "created" },
-      { $set: { status: "failed", failureCode: "RESERVATION_EXPIRED", failureReason: "Payment session expired." } },
-    );
-    released += 1;
+  if (reservation && ["expired", "released"].includes(reservation.status)) {
+    const lines = await reserveStock(order._id, order.items, session);
+    order.allocations = lines || [];
+    if (lines) {
+      reservation.lines = lines;
+      reservation.status = "active";
+      reservation.releasedAt = null;
+    }
   }
-  return released;
-}
-
-async function reconcilePaidOrder(config, { order, attempt, providerPaymentId }) {
-  const now = new Date();
-  let resultOrder = null;
-
-  await mongoose.connection.transaction(async (session) => {
-    const freshOrder = await Order.findById(order._id).session(session);
-    if (!freshOrder) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found.");
-
-    if (freshOrder.paymentStatus === "paid") {
-      resultOrder = freshOrder;
-      return;
-    }
-
-    const reservation = await Reservation.findOne({ orderId: freshOrder._id }).session(session);
-    let stockSecured = false;
-
-    if (reservation && reservation.status === "active") {
-      reservation.status = "committed";
-      reservation.committedAt = now;
-      await reservation.save({ session });
-      stockSecured = true;
-    } else if (reservation && ["expired", "released"].includes(reservation.status)) {
-      // Attempt to re-reserve stock if a late payment succeeded after expiration
-      let canReallocate = true;
-      const reallocated = [];
-      for (const line of freshOrder.items) {
-        const lot = await Inventory.findOneAndUpdate(
-          {
-            variantId: line.variantId,
-            kind: { $ne: "spare" },
-            status: "available",
-            $expr: { $gte: [{ $subtract: [{ $subtract: ["$onHand", "$reserved"] }, "$held"] }, line.quantity] },
-          },
-          {
-            $inc: { reserved: line.quantity },
-            $push: {
-              movements: {
-                orderId: freshOrder._id,
-                kind: "reserve",
-                quantity: -line.quantity,
-                reason: "Late payment re-reservation",
-              },
-            },
-          },
-          { new: true, session },
-        );
-        if (!lot) {
-          canReallocate = false;
-          break;
-        }
-        reallocated.push({ lineId: line._id, inventoryId: lot._id, quantity: line.quantity });
-      }
-      if (canReallocate) {
-        freshOrder.allocations = reallocated;
-        reservation.status = "committed";
-        reservation.committedAt = now;
-        reservation.lines = reallocated.map((a, idx) => ({
-          ...a,
-          variantId: freshOrder.items[idx].variantId,
-        }));
-        await reservation.save({ session });
-        stockSecured = true;
-      }
-    }
-
-    freshOrder.paymentStatus = "paid";
-    freshOrder.paidAt = now;
-    if (stockSecured) {
-      if (freshOrder.fulfillmentStatus === "cancelled") {
-        freshOrder.fulfillmentStatus = "pending";
-      }
-      freshOrder.statusHistory.push({ status: "paid", at: now, note: `Razorpay payment ${providerPaymentId}` });
-    } else {
-      freshOrder.fulfillmentStatus = "on_hold";
-      freshOrder.statusHistory.push({
-        status: "on_hold",
-        at: now,
-        note: `Paid (${providerPaymentId}) after reservation expired; review stock or refund.`,
-      });
-    }
-    await freshOrder.save({ session });
-
-    if (attempt) {
-      await PaymentAttempt.updateOne(
-        { _id: attempt._id },
-        { $set: { status: "captured", providerPaymentId, capturedAt: now } },
-        { session },
-      );
-    }
-
-    if (freshOrder.userId) {
-      await Cart.updateOne({ userId: freshOrder.userId }, { $set: { items: [] } }, { session });
-    }
-
-    resultOrder = freshOrder;
+  const secured = reservation?.status === "active";
+  if (secured) {
+    reservation.status = "committed";
+    reservation.committedAt = now;
+    await reservation.save({ session });
+  }
+  order.paymentStatus = "paid";
+  order.paidAt = now;
+  order.fulfillmentStatus = secured ? "pending" : "on_hold";
+  order.statusHistory.push({
+    status: secured ? "paid" : "on_hold", at: now,
+    note: secured ? "Payment captured " + payment.id : "Late payment received. Review stock or refund.",
   });
+  await order.save({ session });
+  attempt.status = "captured";
+  attempt.providerPaymentId = payment.id;
+  attempt.capturedAt = now;
+  attempt.failureCode = undefined;
+  attempt.failureReason = undefined;
+  await attempt.save({ session });
+  if (order.userId) await Cart.updateOne({ userId: order.userId }, { $set: { items: [] } }, { session });
+  return { order, changed: true };
+}
 
-  await dispatchOrderNotification(config, { kind: "order_confirmation", order: resultOrder }).catch(() => {});
-  return resultOrder;
+async function sendConfirmation(config, result) {
+  if (result?.changed) {
+    await dispatchOrderNotification(config, { kind: "order_confirmation", order: result.order }).catch(() => {});
+  }
+}
+
+async function applyEvent(eventType, payment, refund, session) {
+  if (["refund.processed", "refund.failed"].includes(eventType)) {
+    if (typeof refund?.id !== "string" || !refund.id ||
+        (refund.status && refund.status !== eventType.split(".")[1])) throw paymentMismatch();
+    await settleRefund({ ...refund, status: eventType.split(".")[1] }, session);
+    return;
+  }
+  if (!["payment.captured", "order.paid", "payment.failed"].includes(eventType)) return;
+  if (typeof payment?.order_id !== "string" || !payment.order_id ||
+      typeof payment.id !== "string" || !payment.id) throw paymentMismatch();
+  if (eventType !== "payment.failed") return reconcileCapture(payment, session);
+  const attempt = await PaymentAttempt.findOne({ providerOrderId: payment.order_id }).session(session);
+  if (!attempt) throw new ApiError(503, "ORDER_UNAVAILABLE", "Payment record is not available yet.");
+  if (["captured", "refunded"].includes(attempt.status)) return;
+  if (attempt.providerPaymentId && attempt.providerPaymentId !== payment.id) return;
+  await cancelUnpaid(attempt.orderId, "PAYMENT_FAILED", "Payment failed", session);
 }
 
 export function paymentHandlers(config) {
   return {
     async createSession(req, res) {
-      assertPaymentsReady(config);
+      assertPaymentsReady(config, "checkout");
       const input = sessionSchema.parse(req.body);
       const customerEmail = req.user?.email || input.guestEmail;
       if (!customerEmail) {
@@ -269,7 +185,17 @@ export function paymentHandlers(config) {
         throw new ApiError(422, "PIN_NOT_SERVICEABLE", "Delivery is unavailable for this PIN code.");
       }
 
-      // Idempotent replay check before mutating inventory
+      // Merge duplicate variantIds in payload
+      const quantities = new Map();
+      for (const { variantId, quantity } of input.items) {
+        const key = variantId.toLowerCase();
+        const nextQty = (quantities.get(key) || 0) + quantity;
+        if (nextQty > 10) throw new ApiError(400, "INVALID_QUANTITY", "Order up to 10 units per variant.");
+        quantities.set(key, nextQty);
+      }
+
+      await releaseExpiredReservations();
+      // Never return an expired or completed checkout as an active session.
       const existingOrder = await Order.findOne({ idempotencyKey: input.idempotencyKey }).lean();
       if (existingOrder) {
         const sameOwner = existingOrder.userId
@@ -280,7 +206,17 @@ export function paymentHandlers(config) {
         }
         const existingAttempt = await PaymentAttempt.findOne({ orderId: existingOrder._id }).sort({ createdAt: -1 }).lean();
         const existingRes = await Reservation.findOne({ orderId: existingOrder._id }).lean();
-        if (existingAttempt?.providerOrderId && existingRes?.status === "active") {
+        if (existingAttempt?.providerOrderId && existingRes?.status === "active" &&
+            existingRes.expiresAt > new Date() && existingOrder.paymentStatus === "pending") {
+          const changedAddress = Object.entries(input.shippingAddress).some(([key, value]) =>
+            existingOrder.shippingAddress[key] !== value) ||
+            (existingOrder.shippingAddress.line2 || "") !== (input.shippingAddress.line2 || "");
+          if (changedAddress || quantities.size !== existingOrder.items.length ||
+              existingOrder.items.some((line) => quantities.get(String(line.variantId)) !== line.quantity) ||
+              input.couponCode?.toUpperCase() !== existingOrder.couponCode ||
+              (input.expectedTotalPaise != null && input.expectedTotalPaise !== existingOrder.totalPaise)) {
+            throw new ApiError(409, "CHECKOUT_CHANGED", "Checkout details changed. Review your cart and start again.");
+          }
           return send(res, {
             orderId: String(existingOrder._id),
             reference: existingOrder.reference,
@@ -296,22 +232,11 @@ export function paymentHandlers(config) {
             },
           });
         }
-      }
-
-      await releaseExpiredReservations();
-
-      // Merge duplicate variantIds in payload
-      const quantities = new Map();
-      for (const { variantId, quantity } of input.items) {
-        const key = variantId.toLowerCase();
-        const nextQty = (quantities.get(key) || 0) + quantity;
-        if (nextQty > 10) throw new ApiError(400, "INVALID_QUANTITY", "Order up to 10 units per variant.");
-        quantities.set(key, nextQty);
+        throw new ApiError(409, "CHECKOUT_CLOSED", "This checkout is closed. Check your order before starting again.");
       }
 
       const expiresAt = new Date(Date.now() + config.reservationTtlMinutes * 60_000);
       let createdOrder;
-      let createdReservation;
 
       await mongoose.connection.transaction(async (session) => {
         const variantIds = [...quantities.keys()];
@@ -383,56 +308,17 @@ export function paymentHandlers(config) {
 
         const shippingPaise = config.shippingFeePaise;
         const totalPaise = Math.max(0, subtotalPaise - discountPaise + shippingPaise);
+        if (input.expectedTotalPaise != null && input.expectedTotalPaise !== totalPaise) {
+          throw new ApiError(409, "QUOTE_CHANGED", "Your total changed. Please check the quote again before paying.");
+        }
         if (totalPaise < 100) {
           throw new ApiError(422, "INVALID_TOTAL", "Order total must be at least ₹1 for online payment.");
         }
 
         const orderId = new mongoose.Types.ObjectId();
-        const allocations = [];
-        const reservationLines = [];
-
-        for (const item of orderItems) {
-          let remaining = item.quantity;
-          const candidateLots = await Inventory.find({
-            variantId: item.variantId,
-            kind: { $ne: "spare" },
-            status: "available",
-          }).sort({ createdAt: 1, _id: 1 }).session(session);
-
-          for (const candidate of candidateLots) {
-            if (remaining <= 0) break;
-            const free = candidate.onHand - candidate.reserved - candidate.held;
-            if (free <= 0) continue;
-            const take = Math.min(remaining, free);
-            const reservedLot = await Inventory.findOneAndUpdate(
-              {
-                _id: candidate._id,
-                status: "available",
-                $expr: { $gte: [{ $subtract: [{ $subtract: ["$onHand", "$reserved"] }, "$held"] }, take] },
-              },
-              {
-                $inc: { reserved: take },
-                $push: {
-                  movements: {
-                    orderId,
-                    kind: "reserve",
-                    quantity: -take,
-                    reason: "Checkout reservation",
-                  },
-                },
-              },
-              { new: true, session },
-            );
-            if (reservedLot) {
-              allocations.push({ lineId: item._id, inventoryId: reservedLot._id, quantity: take });
-              reservationLines.push({ lineId: item._id, variantId: item.variantId, inventoryId: reservedLot._id, quantity: take });
-              remaining -= take;
-            }
-          }
-
-          if (remaining > 0) {
-            throw new ApiError(409, "INSUFFICIENT_STOCK", "One or more requested variants are out of stock.");
-          }
+        const reservationLines = await reserveStock(orderId, orderItems, session);
+        if (!reservationLines) {
+          throw new ApiError(409, "INSUFFICIENT_STOCK", "One or more requested variants are out of stock.");
         }
 
         if (couponCode) {
@@ -446,7 +332,7 @@ export function paymentHandlers(config) {
               $inc: { redeemedCount: 1 },
               $push: { redemptions: { orderId, ...(req.user ? { userId: req.user._id } : {}) } },
             },
-            { new: true, session },
+            { returnDocument: "after", session },
           );
           if (!updatedCoupon) {
             throw new ApiError(422, "COUPON_UNAVAILABLE", "This coupon reached its usage limit.");
@@ -460,7 +346,7 @@ export function paymentHandlers(config) {
           guestEmail: customerEmail,
           shippingAddress: { ...input.shippingAddress, country: "IN" },
           items: orderItems,
-          allocations,
+          allocations: reservationLines,
           ...(couponCode ? { couponCode } : {}),
           currency: "INR",
           subtotalPaise,
@@ -474,7 +360,7 @@ export function paymentHandlers(config) {
           isDevelopmentFixture: false,
         }], { session });
 
-        const [reservationDoc] = await Reservation.create([{
+        await Reservation.create([{
           orderId,
           status: "active",
           expiresAt,
@@ -482,7 +368,6 @@ export function paymentHandlers(config) {
         }], { session });
 
         createdOrder = orderDoc;
-        createdReservation = reservationDoc;
       });
 
       const rzp = createRazorpayClient(config);
@@ -497,21 +382,14 @@ export function paymentHandlers(config) {
             reference: createdOrder.reference,
           },
         });
+        if (typeof rzpOrder?.id !== "string" || !/^order_[a-zA-Z0-9_-]{1,154}$/.test(rzpOrder.id) ||
+            rzpOrder.amount !== createdOrder.totalPaise || rzpOrder.currency !== createdOrder.currency ||
+            rzpOrder.receipt !== createdOrder.reference || rzpOrder.status !== "created") {
+          throw new ApiError(502, "INVALID_PROVIDER_ORDER", "Could not confirm the payment order.");
+        }
       } catch (error) {
-        // Release the reservation immediately if provider order creation fails
-        await Reservation.updateOne(
-          { _id: createdReservation._id, status: "active" },
-          { $set: { status: "released", releasedAt: new Date() } },
-        );
-        await releaseReservationLots(createdReservation, "released");
-        await restoreCouponRedemption(createdOrder._id, createdOrder.couponCode);
-        await Order.updateOne(
-          { _id: createdOrder._id },
-          {
-            $set: { paymentStatus: "failed", fulfillmentStatus: "cancelled" },
-            $push: { statusHistory: { status: "cancelled", at: new Date(), note: "Payment gateway order creation failed" } },
-          },
-        );
+        await mongoose.connection.transaction((session) =>
+          cancelUnpaid(createdOrder._id, "ORDER_CREATION_FAILED", "Payment gateway order creation failed", session));
         throw error;
       }
 
@@ -545,10 +423,6 @@ export function paymentHandlers(config) {
       assertPaymentsReady(config);
       const input = verifySchema.parse(req.body);
 
-      if (!verifyCheckoutSignature(config, input)) {
-        throw new ApiError(400, "INVALID_PAYMENT_SIGNATURE", "Payment signature verification failed.");
-      }
-
       const [order, attempt] = await Promise.all([
         Order.findById(input.orderId),
         PaymentAttempt.findOne({ orderId: input.orderId, providerOrderId: input.razorpayOrderId }),
@@ -557,59 +431,44 @@ export function paymentHandlers(config) {
         throw new ApiError(404, "ORDER_NOT_FOUND", "Payment attempt not found.");
       }
 
-      if (order.paymentStatus === "paid") {
-        if (!attempt.providerPaymentId || attempt.providerPaymentId !== input.razorpayPaymentId) {
-          throw new ApiError(422, "PAYMENT_MISMATCH", "Payment details do not match this order.");
+      if (!verifyCheckoutSignature(config, { ...input, razorpayOrderId: attempt.providerOrderId })) {
+        throw new ApiError(400, "INVALID_PAYMENT_SIGNATURE", "Payment signature verification failed.");
+      }
+      let current = order;
+      if (["paid", "partially_refunded", "refunded"].includes(order.paymentStatus)) {
+        if (attempt.providerPaymentId !== input.razorpayPaymentId) throw paymentMismatch();
+      } else {
+        const payment = await createRazorpayClient(config).fetchPayment(input.razorpayPaymentId);
+        if (!payment || payment.id !== input.razorpayPaymentId || payment.order_id !== attempt.providerOrderId ||
+            payment.amount !== order.totalPaise || payment.currency !== order.currency ||
+            !["captured", "authorized"].includes(payment.status)) throw paymentMismatch();
+        if (payment.status === "authorized") {
+          await PaymentAttempt.updateOne({ _id: attempt._id, status: "created" },
+            { $set: { status: "authorized", providerPaymentId: payment.id } });
+          current = await Order.findById(order._id);
+        } else {
+          const result = await mongoose.connection.transaction((session) =>
+            reconcileCapture(payment, session, order._id));
+          current = result.order;
+          await sendConfirmation(config, result);
         }
-        const trackingToken = !order.userId ? signGuestTrackingToken(config, order._id, order.guestEmail) : undefined;
-        return send(res, {
-          orderId: String(order._id),
-          reference: order.reference,
-          paymentStatus: order.paymentStatus,
-          fulfillmentStatus: order.fulfillmentStatus,
-          ...(trackingToken ? { trackingToken } : {}),
-        });
       }
-
-      const rzp = createRazorpayClient(config);
-      const payment = await rzp.fetchPayment(input.razorpayPaymentId);
-      if (
-        !payment ||
-        payment.order_id !== attempt.providerOrderId ||
-        Number(payment.amount) !== order.totalPaise ||
-        String(payment.currency).toUpperCase() !== order.currency ||
-        !["captured", "authorized"].includes(payment.status)
-      ) {
-        throw new ApiError(422, "PAYMENT_MISMATCH", "Payment details do not match this order.");
-      }
-
-      const reconciled = await reconcilePaidOrder(config, {
-        order,
-        attempt,
-        providerPaymentId: input.razorpayPaymentId,
-      });
-
-      const trackingToken = !reconciled.userId
-        ? signGuestTrackingToken(config, reconciled._id, reconciled.guestEmail)
-        : undefined;
-
+      const trackingToken = !current.userId ? signGuestTrackingToken(config, current._id, current.guestEmail) : undefined;
       return send(res, {
-        orderId: String(reconciled._id),
-        reference: reconciled.reference,
-        paymentStatus: reconciled.paymentStatus,
-        fulfillmentStatus: reconciled.fulfillmentStatus,
+        orderId: String(current._id), reference: current.reference,
+        paymentStatus: current.paymentStatus, fulfillmentStatus: current.fulfillmentStatus,
         ...(trackingToken ? { trackingToken } : {}),
-      });
+      }, { status: current.paymentStatus === "pending" ? 202 : 200 });
     },
 
     async webhook(req, res) {
       if (req.params.provider !== "razorpay") {
         throw new ApiError(404, "PROVIDER_NOT_FOUND", "Unsupported payment provider.");
       }
-      assertPaymentsReady(config);
+      assertPaymentsReady(config, "webhook");
 
       const signature = req.get("x-razorpay-signature");
-      const rawBody = req.rawBody || Buffer.from(JSON.stringify(req.body || {}));
+      const rawBody = req.rawBody;
       if (!verifyWebhookSignature(config, rawBody, signature)) {
         throw new ApiError(401, "INVALID_WEBHOOK_SIGNATURE", "Webhook signature is invalid.");
       }
@@ -619,221 +478,39 @@ export function paymentHandlers(config) {
       const refundEntity = req.body?.payload?.refund?.entity;
       const eventId = req.get("x-razorpay-event-id") || createHash("sha256").update(rawBody).digest("hex");
 
+      // The unique event receipt and all effects commit together. On error
+      // MongoDB rolls both back, so a provider retry can still do the work.
+      const receipt = { provider: "razorpay", eventId };
+      let result;
       try {
-        await ProviderEvent.create({
-          provider: "razorpay",
-          eventId,
-          eventType: eventType || "unknown",
-          providerOrderId: paymentEntity?.order_id,
-          providerPaymentId: paymentEntity?.id || refundEntity?.payment_id,
-          payload: req.body,
-          status: "processed",
+        result = await mongoose.connection.transaction(async (session) => {
+          await ProviderEvent.create([{
+            ...receipt,
+            eventType: eventType || "unknown",
+            providerOrderId: paymentEntity?.order_id,
+            providerPaymentId: paymentEntity?.id || refundEntity?.payment_id,
+            payloadHash: createHash("sha256").update(rawBody).digest("hex"),
+            status: "processed",
+          }], { session });
+          return applyEvent(eventType, paymentEntity, refundEntity, session);
         });
       } catch (error) {
         if (error?.code === 11000) {
-          return send(res, { ok: true, duplicate: true });
+          const previous = await ProviderEvent.findOne(receipt).select("payloadHash").lean();
+          if (previous?.payloadHash && previous.payloadHash !== createHash("sha256").update(rawBody).digest("hex")) {
+            throw new ApiError(409, "EVENT_CONFLICT", "Event contents changed.");
+          }
+          if (previous) return send(res, { ok: true, duplicate: true });
         }
         throw error;
       }
-
-      if (eventType === "payment.captured" || eventType === "order.paid") {
-        const providerOrderId = typeof paymentEntity?.order_id === "string" ? paymentEntity.order_id : "";
-        const providerPaymentId = typeof paymentEntity?.id === "string" ? paymentEntity.id : "";
-        if (providerOrderId && providerPaymentId) {
-          const attempt = await PaymentAttempt.findOne({ providerOrderId });
-          const order = attempt ? await Order.findById(attempt.orderId) : null;
-          if (
-            order &&
-            attempt &&
-            Number(paymentEntity.amount) === order.totalPaise &&
-            String(paymentEntity.currency).toUpperCase() === order.currency
-          ) {
-            await reconcilePaidOrder(config, { order, attempt, providerPaymentId });
-          }
-        }
-      } else if (eventType === "payment.failed") {
-        const providerOrderId = typeof paymentEntity?.order_id === "string" ? paymentEntity.order_id : "";
-        if (providerOrderId) {
-          const attempt = await PaymentAttempt.findOne({ providerOrderId });
-          if (attempt) {
-            await PaymentAttempt.updateOne(
-              { _id: attempt._id, status: "created" },
-              {
-                $set: {
-                  status: "failed",
-                  providerPaymentId: typeof paymentEntity.id === "string" ? paymentEntity.id : undefined,
-                  failureCode: typeof paymentEntity.error_code === "string" ? paymentEntity.error_code : undefined,
-                  failureReason: typeof paymentEntity.error_description === "string" ? paymentEntity.error_description : undefined,
-                },
-              },
-            );
-            const reservation = await Reservation.findOneAndUpdate(
-              { orderId: attempt.orderId, status: "active" },
-              { $set: { status: "released", releasedAt: new Date() } },
-              { new: true },
-            );
-            if (reservation) {
-              await releaseReservationLots(reservation, "released");
-              const failedOrder = await Order.findOneAndUpdate(
-                { _id: attempt.orderId, paymentStatus: "pending" },
-                {
-                  $set: { paymentStatus: "failed", fulfillmentStatus: "cancelled" },
-                  $push: { statusHistory: { status: "cancelled", at: new Date(), note: "Payment failed; stock released" } },
-                },
-                { new: true },
-              ).lean();
-              await restoreCouponRedemption(attempt.orderId, failedOrder?.couponCode);
-            }
-          }
-        }
-      } else if (eventType === "refund.processed" && typeof refundEntity?.id === "string") {
-        await Refund.updateOne(
-          { providerRefundId: refundEntity.id },
-          { $set: { status: "processed", processedAt: new Date() } },
-        );
-      }
-
+      await sendConfirmation(config, result);
       return send(res, { ok: true, duplicate: false });
     },
 
     async refundOrder(req, res) {
       assertPaymentsReady(config);
-      const input = refundSchema.parse(req.body || {});
-      const idempotencyKey = input.idempotencyKey || `refund:${req.params.id}:${req.user._id}:${Date.now()}`;
-
-      const existingRefund = await Refund.findOne({ idempotencyKey }).lean();
-      if (existingRefund) {
-        return send(res, {
-          id: String(existingRefund._id),
-          providerRefundId: existingRefund.providerRefundId,
-          amountPaise: existingRefund.amountPaise,
-          status: existingRefund.status,
-          idempotentReplay: true,
-        });
-      }
-
-      const order = await Order.findById(req.params.id);
-      if (!order) throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found.");
-      if (!["paid", "partially_refunded"].includes(order.paymentStatus)) {
-        throw new ApiError(409, "INVALID_ORDER_STATE", "Only paid orders can be refunded.");
-      }
-
-      const remaining = order.totalPaise - (order.refundedPaise || 0);
-      const amountPaise = input.amountPaise ?? remaining;
-      if (amountPaise <= 0 || amountPaise > remaining) {
-        throw new ApiError(422, "INVALID_REFUND_AMOUNT", `Refund amount cannot exceed remaining captured amount (${remaining} paise).`);
-      }
-
-      const attempt = await PaymentAttempt.findOne({
-        orderId: order._id,
-        status: { $in: ["captured", "refunded"] },
-      }).sort({ createdAt: -1 });
-      if (!attempt?.providerPaymentId) {
-        throw new ApiError(409, "PAYMENT_NOT_FOUND", "No captured Razorpay payment found for this order.");
-      }
-
-      // Atomically reserve refund capacity before contacting Razorpay to prevent concurrent double refunds.
-      const reservedOrder = await Order.findOneAndUpdate(
-        {
-          _id: order._id,
-          paymentStatus: { $in: ["paid", "partially_refunded"] },
-          $expr: { $lte: [{ $add: [{ $ifNull: ["$refundedPaise", 0] }, amountPaise] }, "$totalPaise"] },
-        },
-        { $inc: { refundedPaise: amountPaise } },
-        { new: true },
-      );
-      if (!reservedOrder) {
-        throw new ApiError(409, "REFUND_CONFLICT", "Refund exceeds remaining captured amount or another refund is in progress.");
-      }
-
-      const rzp = createRazorpayClient(config);
-      let refundDoc;
-      let providerRefund;
-      try {
-        refundDoc = await Refund.create({
-          orderId: order._id,
-          paymentAttemptId: attempt._id,
-          provider: "razorpay",
-          amountPaise,
-          currency: order.currency,
-          reason: input.reason || "Staff refund",
-          idempotencyKey,
-          status: "pending",
-          actorId: req.user._id,
-        });
-        providerRefund = await rzp.createRefund({
-          paymentId: attempt.providerPaymentId,
-          amountPaise,
-          notes: { orderId: String(order._id), reference: order.reference, reason: refundDoc.reason },
-        });
-      } catch (error) {
-        await Order.updateOne(
-          { _id: order._id, refundedPaise: { $gte: amountPaise } },
-          { $inc: { refundedPaise: -amountPaise } },
-        );
-        if (refundDoc) {
-          refundDoc.status = "failed";
-          refundDoc.failureReason = String(error?.message || "Refund failed").slice(0, 500);
-          await refundDoc.save();
-        }
-        throw error;
-      }
-
-      refundDoc.providerRefundId = providerRefund.id;
-      refundDoc.status = providerRefund.status === "failed" ? "failed" : "processed";
-      refundDoc.processedAt = new Date();
-      await refundDoc.save();
-
-      if (refundDoc.status === "failed") {
-        await Order.updateOne(
-          { _id: order._id, refundedPaise: { $gte: amountPaise } },
-          { $inc: { refundedPaise: -amountPaise } },
-        );
-      } else {
-        const nextStatus = reservedOrder.refundedPaise >= reservedOrder.totalPaise ? "refunded" : "partially_refunded";
-        await Order.updateOne(
-          { _id: order._id },
-          {
-            $push: {
-              statusHistory: {
-                status: nextStatus,
-                at: new Date(),
-                actorId: req.user._id,
-                note: `Refunded ₹${(amountPaise / 100).toFixed(2)} (${providerRefund.id})`,
-              },
-            },
-          },
-        );
-        await Order.updateOne(
-          { _id: order._id, $expr: { $gte: ["$refundedPaise", "$totalPaise"] } },
-          { $set: { paymentStatus: "refunded" } },
-        );
-        await Order.updateOne(
-          { _id: order._id, paymentStatus: "paid", $expr: { $gt: ["$refundedPaise", 0] } },
-          { $set: { paymentStatus: "partially_refunded" } },
-        );
-      }
-
-      const freshOrder = await Order.findById(order._id).lean();
-      if (freshOrder?.paymentStatus === "refunded") {
-        await PaymentAttempt.updateOne({ _id: attempt._id }, { $set: { status: "refunded" } });
-      }
-
-      await recordAudit(req, {
-        action: "order.refund",
-        targetType: "Order",
-        targetId: order._id,
-        metadata: { refundId: String(refundDoc._id), providerRefundId: providerRefund.id, amountPaise, reason: refundDoc.reason },
-      });
-
-      return send(res, {
-        id: String(refundDoc._id),
-        providerRefundId: refundDoc.providerRefundId,
-        amountPaise: refundDoc.amountPaise,
-        status: refundDoc.status,
-        paymentStatus: freshOrder?.paymentStatus ?? order.paymentStatus,
-        refundedPaise: freshOrder?.refundedPaise ?? reservedOrder.refundedPaise,
-      }, { status: 201 });
+      return requestRefund(config, req, res, refundSchema.parse(req.body || {}));
     },
   };
 }

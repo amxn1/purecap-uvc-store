@@ -664,7 +664,7 @@ export default function SneakerProductHero({
       ? "Sold out in this colour"
       : stockTone === "low"
         ? `Only ${here.stock} left in ${size}`
-        : "In stock · ships in 2 days"
+        : "In stock"
 
   return (
     <section

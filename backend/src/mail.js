@@ -35,8 +35,7 @@ export async function sendMail(config, { to, subject, text, html }) {
       }),
     });
     if (!response.ok) {
-      const detail = await response.text().catch(() => "");
-      console.error("Resend email error", { status: response.status, detail: detail.slice(0, 300) });
+      console.error("Resend email error", { status: response.status });
       throw new ApiError(502, "EMAIL_DELIVERY_FAILED", "Could not send email.");
     }
     return { delivered: true, transport: "resend" };

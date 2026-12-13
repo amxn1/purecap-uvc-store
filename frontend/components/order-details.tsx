@@ -11,7 +11,7 @@ export type Order = {
   items?: { variantId: string; title: string; quantity: number; totalPaise: number }[];
   shipments?: Shipment[]; timeline?: { status: string; at: string }[];
   paymentAttempts?: { id: string; provider: string; providerOrderId?: string; providerPaymentId?: string; amountPaise: number; status: string; capturedAt?: string }[];
-  refunds?: { id: string; providerRefundId?: string; amountPaise: number; status: string; reason?: string; createdAt: string }[];
+  refunds?: { id: string; providerRefundId?: string; retryKey?: string; amountPaise: number; status: string; reason?: string; createdAt: string }[];
 };
 
 export const labelStatus = (value: string) => value.replaceAll("_", " ");
@@ -35,7 +35,7 @@ export function OrderTable({ orders, basePath }: { orders: Order[]; basePath: st
 
 export function OrderSummary({ order }: { order: Order }) {
   return <>
-    <p>{orderDate(order.createdAt)} · {labelStatus(order.fulfillmentStatus)} · {money(order.totalPaise, order.currency)}</p>
+    <p>{orderDate(order.createdAt)} · {labelStatus(order.fulfillmentStatus)} · Payment {labelStatus(order.paymentStatus)} · {money(order.totalPaise, order.currency)}</p>
     {order.isDevelopmentFixture && <p className="notice">Unpaid development order</p>}
     {Boolean(order.items?.length) && <><h2>Items</h2><ul className="stack-list">{order.items?.map((item) => <li key={item.variantId}>
       {item.title} × {item.quantity} · {money(item.totalPaise, order.currency)}
