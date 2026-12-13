@@ -9,10 +9,10 @@ import { InstallAppButton } from "./pwa-install";
 import { useStore } from "./store-state";
 
 const editions = [
-  { name: "One", color: "#89977d", copy: "An insulated steel bottle for everyday refills, with a rechargeable UV-C cap." },
-  { name: "Pro", color: "#567289", copy: "A 750 mL steel bottle for longer days away from home." },
-  { name: "Mini", color: "#dcb457", copy: "A compact 350 mL bottle that fits in your everyday bag." },
-  { name: "Go", color: "#ae737d", copy: "A slim 500 mL bottle for the commute and the gym." },
+  { name: "One", color: "#89977d", fruitFilter: "none", copy: "An insulated steel bottle for everyday refills, with a rechargeable UV-C cap." },
+  { name: "Pro", color: "#567289", fruitFilter: "hue-rotate(54deg) saturate(.86)", copy: "A 750 mL steel bottle for longer days away from home." },
+  { name: "Mini", color: "#dcb457", fruitFilter: "hue-rotate(-52deg) saturate(1.18) brightness(1.04)", copy: "A compact 350 mL bottle that fits in your everyday bag." },
+  { name: "Go", color: "#ae737d", fruitFilter: "hue-rotate(108deg) saturate(.88)", copy: "A slim 500 mL bottle for the commute and the gym." },
 ];
 
 // These finishes are visual concepts only. Purchase links use published catalogue variants.
@@ -96,7 +96,7 @@ export function BottleHeroSlider({ initialProducts, homeContent }: { initialProd
   }
 
   return (
-    <div className="pc-studio" style={{ "--pc-finish": color, "--pc-direction": direction } as CSSProperties}>
+    <div className="pc-studio" style={{ "--pc-finish": color, "--pc-direction": direction, "--pc-fruit-filter": model.fruitFilter } as CSSProperties}>
       <header className="pc-header">
         <Link className="pc-logo" href="/shop" aria-label="PureCap shop">PureCap</Link>
         <nav aria-label="Bottle models" onKeyDown={(event) => {
