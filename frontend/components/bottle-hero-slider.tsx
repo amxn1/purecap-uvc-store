@@ -25,17 +25,31 @@ function finishFruit(name: string, fallback: Fruit): Fruit {
   return fallback;
 }
 
-function StudioPhoto({ fruit, scene }: { fruit: Fruit; scene: "orchard" | "pedestal" | "care" }) {
-  const hero = scene === "orchard";
+// The four corners share a single source photo per finish and viewport.
+function FloatingFruit({ fruit }: { fruit: Fruit }) {
   return (
     <div className="pc-photos" aria-hidden="true">
       {editions.map(({ fruit: name }) => (
-        <picture key={name}>
-          {hero && <source media="(max-aspect-ratio: 4/5)" srcSet={`/images/${name}-mobile.webp`} />}
-          <img className="pc-photo" data-active={name === fruit} alt=""
-            src={`/images/${name}-${scene}.webp`} loading={hero ? "eager" : "lazy"}
-            fetchPriority={name !== fruit ? "low" : hero ? "high" : "auto"} />
-        </picture>
+        <div className="pc-orchard" key={name} data-fruit={name} data-active={name === fruit} style={{
+          "--orchard": `url(/images/${name}-orchard.webp)`,
+          "--orchard-mobile": `url(/images/${name}-mobile.webp)`,
+        } as CSSProperties}>
+          <span className="pc-fruit pc-upper-left" />
+          <span className="pc-fruit pc-upper-right" />
+          <span className="pc-fruit pc-lower-left" />
+          <span className="pc-fruit pc-lower-right" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function StudioPhoto({ fruit, scene }: { fruit: Fruit; scene: "pedestal" | "care" }) {
+  return (
+    <div className="pc-photos" aria-hidden="true">
+      {editions.map(({ fruit: name }) => (
+        <img key={name} className="pc-photo" data-active={name === fruit} alt=""
+          src={`/images/${name}-${scene}.webp`} loading="lazy" />
       ))}
     </div>
   );
@@ -104,9 +118,10 @@ export function BottleHeroSlider({ initialProducts, homeContent }: { initialProd
       setDirection(sign);
       // Keep the canvas mounted so cap position and drag orientation survive the switch.
       const object = bottle.current?.querySelector(".pc-object");
+      const currentPose = object ? getComputedStyle(object).transform : "none";
       object?.getAnimations().forEach((animation) => animation.cancel());
       object?.animate([
-        { transform: "none" },
+        { transform: currentPose },
         { transform: `translateX(${-sign * 5}%) rotate(${-sign * 6}deg) scale(.91)`, offset: .34 },
         { transform: `translateX(${sign * 2}%) rotate(${sign * 2}deg) scale(1.015)`, offset: .76 },
         { transform: "none" },
@@ -160,7 +175,7 @@ export function BottleHeroSlider({ initialProducts, homeContent }: { initialProd
           touch.current = null;
           if (Math.abs(dx) > Math.max(55, Math.abs(dy) * 1.5)) showModel(index + (dx > 0 ? -1 : 1));
         }}>
-        <StudioPhoto fruit={fruit} scene="orchard" />
+        <FloatingFruit fruit={fruit} />
         <h1 aria-live="polite" aria-atomic="true">
           {previous !== null && <span className="pc-leaving" aria-hidden key={"old-" + previous}
             onAnimationEnd={() => setPrevious(null)}>PureCap {models[previous].name}</span>}

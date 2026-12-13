@@ -71,7 +71,7 @@
   inset: 0;
   pointer-events: none;
 }
-.pc-photo, .pc-corners { opacity: 0; transition: opacity var(--pc-fade); }
+.pc-photo, .pc-corners, .pc-orchard { opacity: 0; transition: opacity var(--pc-fade); }
 .pc-photo {
   position: absolute;
   inset: 0;
@@ -79,8 +79,81 @@
   height: 100%;
   object-fit: cover;
 }
-.pc-photo[data-active=true] { opacity: .94; }
+.pc-photo[data-active=true], .pc-orchard[data-active=true] { opacity: .94; }
 .pc-corners[data-active=true] { opacity: 1; }
+
+/* Each crop keeps its own shadow. Feather the edges into the studio colour. */
+.pc-hero .pc-photos { container-type: size; }
+.pc-orchard[data-fruit=avocado] { --studio: #9cab96; --mobile-studio: #9baa95; }
+.pc-orchard[data-fruit=blueberry] { --studio: #8299b1; --mobile-studio: #809ab1; }
+.pc-orchard[data-fruit=lemon] { --studio: #c4a46d; --mobile-studio: #c4a66e; }
+.pc-orchard[data-fruit=strawberry] { --studio: #c68b93; --mobile-studio: #b98a91; }
+.pc-orchard {
+  position: absolute;
+  inset: 0;
+  background-color: var(--studio);
+  --fruit-image: var(--orchard);
+  --crop-width: clamp(52cqw, 88cqh, 61cqw);
+  --upper: 80 / 36;
+  --lower: 80 / 54;
+}
+.pc-fruit {
+  position: absolute;
+  width: min(var(--crop-width), 91cqh);
+  background: var(--fruit-image) var(--x) var(--y) / 200% auto no-repeat;
+  mask-image: linear-gradient(to var(--inside), black 76%, transparent),
+    linear-gradient(to var(--vertical), black 94%, transparent);
+  mask-composite: intersect;
+}
+.pc-upper-left, .pc-upper-right {
+  top: 0;
+  --y: top;
+  --vertical: bottom;
+  aspect-ratio: var(--upper);
+}
+.pc-lower-left, .pc-lower-right {
+  bottom: -3%;
+  --y: bottom;
+  --vertical: top;
+  aspect-ratio: var(--lower);
+}
+.pc-upper-left, .pc-lower-left { left: -2%; --x: left; --inside: right; }
+.pc-upper-right, .pc-lower-right { right: -2%; --x: right; --inside: left; }
+.pc-upper-left { --period: 7.8s; --phase: -1.4s; }
+.pc-upper-right { --period: 9s; --phase: -5.5s; }
+.pc-lower-left { --period: 8.6s; --phase: -6s; }
+.pc-lower-right { --period: 7.2s; --phase: -.5s; }
+/* The strawberry photo has a higher leaf on the left and a lower shadow on the right. */
+@media (aspect-ratio > 4/5) {
+  .pc-orchard[data-fruit=strawberry] .pc-upper-left { aspect-ratio: 80 / 30; }
+  .pc-orchard[data-fruit=strawberry] .pc-lower-right { aspect-ratio: 80 / 49; }
+}
+@media (max-aspect-ratio: 4/5) {
+  .pc-orchard {
+    background-color: var(--mobile-studio);
+    --fruit-image: var(--orchard-mobile);
+    --crop-width: min(52cqw, 25cqh);
+    --upper: 45 / 84;
+    --lower: 45 / 106;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pc-fruit {
+    animation: pc-float var(--period) ease-in-out var(--phase) infinite paused;
+    scale: 1.16;
+    translate: calc(var(--pc-direction) * 5%) 0;
+    transition: scale var(--pc-fade), translate var(--pc-fade);
+  }
+  .pc-orchard[data-active=true] .pc-fruit {
+    animation-play-state: running;
+    scale: 1;
+    translate: 0 0;
+  }
+  @keyframes pc-float {
+    0%, 100% { transform: translate3d(-.6cqw, -1.3cqh, 0) rotate(-1deg); }
+    50% { transform: translate3d(.6cqw, 1.3cqh, 0) rotate(1deg); }
+  }
+}
 /* Preserve the photo's light and shadows while tinting its studio backdrop. */
 .pc-scene:not(.pc-finishes)::after {
   content: "";
