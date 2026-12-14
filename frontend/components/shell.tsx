@@ -68,6 +68,6 @@ function Footer() {
       <div><h2>Support</h2><Link href="/track">Track order</Link><Link href="/shipping-returns">Shipping & returns</Link><Link href="/help">Help & FAQ</Link><Link href="/contact">Contact us</Link><InstallAppButton className="text-link bare footer-install-btn" label="Install App" /></div>
       <div className="footer-signup"><h2>Product updates</h2><p>Get launch and availability news by email.</p><Subscribe /></div>
     </div>
-    <div className="footer-bottom"><span>© {new Date().getFullYear()} PureCap</span><Link href="/privacy">Privacy</Link><Link href="/admin/login">Staff sign-in <ArrowUpRight size={13} /></Link></div>
+    <div className="footer-bottom"><span>© {new Date().getFullYear()} PureCap</span><Link href="/privacy">Privacy</Link><Link href="/vendor">Vendor portal <ArrowUpRight size={13} /></Link><Link href="/admin/login">Staff sign-in <ArrowUpRight size={13} /></Link></div>
   </div></footer>;
 }

@@ -38,7 +38,7 @@ const nextConfig: NextConfig = {
         headers: securityHeaders,
       },
       {
-        source: "/:section(account|admin|track|checkout|reset-password|unsubscribe|login|signup|forgot-password)/:path*",
+        source: "/:section(account|admin|vendor|track|checkout|reset-password|unsubscribe|login|signup|forgot-password)/:path*",
         headers: [
           { key: "Referrer-Policy", value: "no-referrer" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },

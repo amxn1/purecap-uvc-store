@@ -11,7 +11,7 @@ const userSchema = new Schema({
   passwordHash: { type: String, required: true, select: false },
   name: { type: String, required: true, trim: true, maxlength: 100 },
   accountType: { type: String, enum: ['customer', 'staff'], default: 'customer', required: true },
-  role: { type: String, enum: ['customer', 'super_admin', 'staff'], default: 'customer', required: true },
+  role: { type: String, enum: ['customer', 'super_admin', 'staff', 'vendor'], default: 'customer', required: true },
   permissions: [{ type: String, trim: true, maxlength: 100 }],
   verifiedAt: { type: Date, default: null },
   blockedAt: { type: Date, default: null },
@@ -27,8 +27,8 @@ userSchema.pre('validate', function () {
   if ((this.accountType === 'customer') !== (this.role === 'customer')) {
     this.invalidate('role', 'Role is incompatible with account type')
   }
-  if (this.accountType === 'customer' && this.permissions.length > 0) {
-    this.invalidate('permissions', 'Customer accounts cannot carry staff permissions')
+  if (['customer', 'vendor'].includes(this.role) && this.permissions.length > 0) {
+    this.invalidate('permissions', 'Customer and vendor accounts cannot carry staff permissions')
   }
 })
 

@@ -20,11 +20,17 @@ const inventorySchema = new Schema({
   status: { type: String, enum: ['available', 'held'], default: 'available', required: true },
   lowStockThreshold: integer(0, { default: 5 }),
   holdReason: { type: String, maxlength: 500 },
+  vendorId: objectId('User'),
+  vendorReport: {
+    quantity: integer(0),
+    at: Date,
+  },
   movements: [movementSchema],
 }, { timestamps: true })
 
 inventorySchema.index({ variantId: 1, lotCode: 1 }, { unique: true })
 inventorySchema.index({ variantId: 1, status: 1 })
+inventorySchema.index({ vendorId: 1, _id: 1 })
 
 inventorySchema.pre('validate', function () {
   if (this.reserved + this.held > this.onHand) {

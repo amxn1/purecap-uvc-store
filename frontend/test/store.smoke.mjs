@@ -38,7 +38,7 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
     await sleep(250);
   }
   const paths = ["/", "/shop", "/products/purecap-one", "/cart", "/checkout", "/account", "/admin/login",
-    "/track", "/help", "/login", "/signup", "/about", "/contact", "/how-it-works", "/care",
+    "/vendor", "/track", "/help", "/login", "/signup", "/about", "/contact", "/how-it-works", "/care",
     "/shipping-returns", "/privacy", "/unsubscribe", "/sitemap.xml", "/manifest.webmanifest", "/sw.js"];
   for (const path of paths) {
     const response = await fetch(site + path);

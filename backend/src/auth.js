@@ -198,7 +198,7 @@ function activeSession(payload, audience) {
 
 async function activeUser(id, audience) {
   const user = await User.findOne({ _id: id, accountType: audience, blockedAt: null, verifiedAt: { $ne: null } });
-  if (!user || (audience === "staff" && !["staff", "super_admin"].includes(user.role))) throw authError();
+  if (!user || (audience === "staff" && !["staff", "super_admin", "vendor"].includes(user.role))) throw authError();
   return user;
 }
 

@@ -126,7 +126,7 @@ const staffCreate = z.object({
   name: z.string().trim().min(1).max(100),
   email: z.string().trim().toLowerCase().email().max(254),
   password: z.string().min(8).max(72),
-  role: z.enum(["staff", "super_admin"]).default("staff"),
+  role: z.enum(["staff", "super_admin", "vendor"]).default("staff"),
   permissions: z.array(z.string().trim().max(50)).default(["orders:read", "catalog:read", "inventory:read"]),
 }).strict();
 
@@ -191,7 +191,26 @@ export function adminCrudHandlers(config) {
         lowStockThreshold: l.lowStockThreshold,
         status: l.status,
         holdReason: l.holdReason,
+        vendorId: l.vendorId ? String(l.vendorId) : null,
+        vendorReport: l.vendorReport?.at ? l.vendorReport : null,
       })));
+    },
+    async assignInventoryVendor(req, res) {
+      assertDbReady();
+      const { vendorId } = z.object({ vendorId: objectId.nullable() }).strict().parse(req.body);
+      if (vendorId && !await User.exists({ _id: vendorId, accountType: "staff", role: "vendor", blockedAt: null })) {
+        throw new ApiError(404, "VENDOR_NOT_FOUND", "Active vendor account not found.");
+      }
+      const lot = await Inventory.findById(req.params.id).select("vendorId").lean();
+      if (!lot) throw new ApiError(404, "LOT_NOT_FOUND", "Inventory lot not found.");
+      if ((lot.vendorId ? String(lot.vendorId) : null) === vendorId) return send(res, { vendorId });
+      const result = await Inventory.updateOne(
+        { _id: lot._id, vendorId: lot.vendorId ?? null },
+        { $set: { vendorId }, $unset: { vendorReport: "" } },
+      );
+      if (!result.matchedCount) throw new ApiError(409, "ASSIGNMENT_CHANGED", "The assignment changed. Refresh and try again.");
+      await recordAudit(req, { action: "inventory.assign_vendor", targetType: "Inventory", targetId: lot._id, metadata: { vendorId } });
+      return send(res, { vendorId });
     },
     async createInventory(req, res) {
       assertDbReady();
@@ -459,7 +478,7 @@ export function adminCrudHandlers(config) {
         email: input.email,
         accountType: "staff",
         role: input.role,
-        permissions: input.permissions,
+        permissions: input.role === "vendor" ? [] : input.permissions,
         passwordHash: await bcrypt.hash(input.password, 12),
         verifiedAt: new Date(),
       });
@@ -482,7 +501,9 @@ export function adminCrudHandlers(config) {
         ...(input.permissions ? { permissions: input.permissions } : {}),
         ...(input.blocked !== undefined ? { blockedAt: input.blocked ? new Date() : null } : {}),
       };
-      const updated = await User.findOneAndUpdate({ _id: req.params.id, accountType: "staff" }, { $set: update }, { returnDocument: "after" }).lean();
+      const filter = { _id: req.params.id, accountType: "staff" };
+      if (input.role !== undefined || input.permissions !== undefined) filter.role = { $ne: "vendor" };
+      const updated = await User.findOneAndUpdate(filter, { $set: update }, { returnDocument: "after" }).lean();
       if (!updated) throw new ApiError(404, "USER_NOT_FOUND", "Staff member not found.");
       if (input.blocked) {
         await RefreshSession.updateMany({ userId: updated._id, revokedAt: null }, { $set: { revokedAt: new Date() } });

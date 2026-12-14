@@ -7,13 +7,14 @@ import { ArrowLeft, ArrowRight, Eye, EyeOff, KeyRound, MailCheck, ShieldCheck, U
 import { errorMessage, post } from "@/lib/api";
 import { useStore, type Session } from "./store-state";
 
-export type AuthMode = "login" | "signup" | "forgot-password" | "reset-password" | "staff";
+export type AuthMode = "login" | "signup" | "forgot-password" | "reset-password" | "staff" | "vendor";
 const labels: Record<AuthMode, [string, string]> = {
   login: ["Sign in", "Access orders, addresses and your wishlist."],
   signup: ["Create an account", "Set up your PureCap account and manage bottle updates."],
   "forgot-password": ["Find your account", "Enter your email to request a password reset."],
   "reset-password": ["Reset password", "Use the challenge and reset token from your email."],
   staff: ["Staff sign-in", "Use your authorized PureCap staff account."],
+  vendor: ["Vendor sign-in", "Sign in with the account provided by PureCap."],
 };
 
 export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode: AuthMode; resetChallenge?: string; resetToken?: string }) {
@@ -38,10 +39,10 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
         const { data: session } = await post<Session>("/auth/verify-otp", { challengeId, otp: data.get("otp") });
         setSession("customer", session);
         router.push("/account");
-      } else if (mode === "staff") {
+      } else if (mode === "staff" || mode === "vendor") {
         const { data: session } = await post<Session>("/admin/auth/login", { email, password });
         setSession("staff", session);
-        router.push("/admin");
+        router.push(session.user.role === "vendor" ? "/vendor" : "/admin");
       } else if (mode === "forgot-password") {
         await post("/auth/forgot-password", { email });
         setMessage("If an account matches that email, we sent a password reset link to your inbox.");

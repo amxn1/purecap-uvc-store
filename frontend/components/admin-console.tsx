@@ -114,6 +114,8 @@ type InventoryLot = {
   lowStockThreshold?: number;
   status: string;
   holdReason?: string;
+  vendorId?: string | null;
+  vendorReport?: { quantity: number; at: string } | null;
 };
 
 type HoldImpact = {
@@ -189,7 +191,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
   const SectionIcon = adminIcons[section];
   const permissions = staff?.user.permissions ?? [];
   const isSuperAdmin = staff?.user.role === "super_admin";
-  const allowed = Boolean(staff && (isSuperAdmin || (config.permission && permissions.includes(config.permission))));
+  const allowed = Boolean(staff && staff.user.role !== "vendor" && (isSuperAdmin || (config.permission && permissions.includes(config.permission))));
   const path = allowed ? (orderId ? `/admin/orders/${encodeURIComponent(orderId)}` : `/admin${config.path}${query ? `?${query}` : ""}`) : null;
   const result = useResource<Order[] | Order | Dashboard | unknown[]>(path, staff?.accessToken, revision);
   const invoiceResult = useResource<Invoice>(
@@ -204,6 +206,11 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
   );
   const productsForInventory = useResource<Product[]>(
     allowed && section === "inventory" ? "/admin/products" : null,
+    staff?.accessToken,
+    revision,
+  );
+  const vendors = useResource<{ id: string; name: string; email: string; role: string; blocked: boolean }[]>(
+    isSuperAdmin && section === "inventory" ? "/admin/staff" : null,
     staff?.accessToken,
     revision,
   );
@@ -426,6 +433,13 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
     <h1>PureCap staff console</h1>
     {restoring ? <p role="status">Checking staff session…</p> : <><p>Sign in with an authorized staff account.</p><Link className="button" href="/admin/login">Staff sign-in</Link></>}
   </section></main>;
+
+  if (staff.user.role === "vendor") return <main id="main" className="admin-login staff-gate">
+    <section className="panel form-panel security-form">
+      <h1>Vendor account</h1>
+      <Link className="button" href="/vendor">Open vendor dashboard</Link>
+    </section>
+  </main>;
 
   const list = section === "orders" || section === "shipping";
   const order = orderId && result.data && "reference" in result.data ? result.data : null;
@@ -946,6 +960,25 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                       )}
                     </div>
                   </div>
+                  {lot.vendorReport && <p>Vendor report: {lot.vendorReport.quantity} units available to supply · {new Date(lot.vendorReport.at).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}</p>}
+                  {isSuperAdmin && vendors.error && <p role="alert">{vendors.error}</p>}
+                  {isSuperAdmin && vendors.data && (
+                    <form className="admin-filter" key={lot.vendorId ?? "unassigned"} onSubmit={event => {
+                      event.preventDefault();
+                      const vendorId = String(new FormData(event.currentTarget).get("vendorId") || "") || null;
+                      void change("PUT", `/admin/inventory/${lot.id}/vendor`, { vendorId }, "Vendor assignment saved.");
+                    }}>
+                      <label>Vendor for lot {lot.lotCode}
+                        <select name="vendorId" defaultValue={lot.vendorId ?? ""}>
+                          <option value="">Unassigned</option>
+                          {vendors.data.filter(vendor => vendor.role === "vendor" && (!vendor.blocked || vendor.id === lot.vendorId)).map(vendor => (
+                            <option key={vendor.id} value={vendor.id} disabled={vendor.blocked}>{vendor.name} ({vendor.email})</option>
+                          ))}
+                        </select>
+                      </label>
+                      <button className="button secondary small" disabled={working}>Save assignment</button>
+                    </form>
+                  )}
                   {canWriteInventory && (
                     <details className="admin-tools">
                       <summary>Adjust stock / threshold / hold reason</summary>
@@ -1258,7 +1291,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
               </div>
               <div className="two-columns">
                 <label>Password (min 8 chars)<input name="password" type="password" minLength={8} required /></label>
-                <label>Role<select name="role"><option value="staff">Staff</option><option value="super_admin">Super Admin</option></select></label>
+                <label>Role<select name="role"><option value="staff">Staff</option><option value="vendor">Vendor</option><option value="super_admin">Super Admin</option></select></label>
               </div>
               <fieldset>
                 <legend>Staff permissions (for Staff role)</legend>
@@ -1283,12 +1316,12 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                     <div>
                       <strong>{s.name}</strong> · {s.email} · {labelStatus(s.role)} {s.blocked ? "· Blocked" : ""}
                       <p className="muted" style={{ fontSize: "12px" }}>
-                        {s.role === "super_admin" ? "All permissions (Super Admin)" : `Permissions: ${(s.permissions ?? []).join(", ") || "None"}`}
+                        {s.role === "super_admin" ? "All permissions (Super Admin)" : s.role === "vendor" ? "Vendor dashboard and assigned inventory" : `Permissions: ${(s.permissions ?? []).join(", ") || "None"}`}
                       </p>
                     </div>
                     <button type="button" className="button secondary small" disabled={working} onClick={() => change("PATCH", `/admin/staff/${s.id}`, { blocked: !s.blocked }, `${s.name} updated.`)}>{s.blocked ? "Restore" : "Revoke"}</button>
                   </div>
-                  <details className="admin-tools">
+                  {s.role !== "vendor" && <details className="admin-tools">
                     <summary>Edit role & permissions</summary>
                     <form
                       key={`${s.id}-${s.role}-${(s.permissions ?? []).join(",")}`}
@@ -1319,7 +1352,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                       </div>
                       <button className="button secondary small" disabled={working}>Save role & permissions</button>
                     </form>
-                  </details>
+                  </details>}
                 </div>
               ))}
             </div> : <p className="muted">No staff accounts found.</p>}

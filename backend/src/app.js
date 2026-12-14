@@ -16,6 +16,7 @@ import { ApiError, handleError, objectId, rateLimitHandler, requestId, requestLo
 import { orderHandlers } from "./orders.js";
 import { optionalCustomer, paymentHandlers } from "./payments.js";
 import { publicExtrasHandlers } from "./public-extras.js";
+import { vendorInventory, reportVendorStock } from "./vendor.js";
 
 function makeLimiter(limit, windowMs = 15 * 60 * 1000) {
   return rateLimit({ windowMs, limit, standardHeaders: "draft-7", legacyHeaders: false, handler: rateLimitHandler });
@@ -45,6 +46,14 @@ function adminRouter(config) {
 
   router.use("/auth", staffAuth(config));
   router.use(requireRole(config, "staff"));
+  const requireVendor = (req, _res, next) => req.user.role === "vendor"
+    ? next()
+    : next(new ApiError(403, "FORBIDDEN", "Vendor access is required."));
+  router.get("/vendor/inventory", requireVendor, vendorInventory);
+  router.put("/vendor/inventory/:id", requireVendor, validatePathParams, reportVendorStock);
+  router.use((req, _res, next) => req.user.role === "vendor"
+    ? next(new ApiError(403, "FORBIDDEN", "Staff access is required."))
+    : next());
   router.get("/dashboard", permit("dashboard:read"), analytics.view);
   router.get("/analytics", permit("analytics:read"), analytics.view);
   router.get("/analytics/export", permit("analytics:export"), analytics.export);
@@ -68,6 +77,7 @@ function adminRouter(config) {
   router.get("/inventory", permit("inventory:read"), crud.listInventory);
   router.post("/inventory", permit("inventory:write"), crud.createInventory);
   router.patch("/inventory/:id", permit("inventory:write"), validatePathParams, crud.patchInventory);
+  router.put("/inventory/:id/vendor", requireSuperAdmin, validatePathParams, crud.assignInventoryVendor);
   router.post("/inventory/:id/hold", permit("inventory:quality"), validatePathParams, crud.holdInventory);
   router.post("/inventory/:id/release", permit("inventory:quality"), validatePathParams, crud.releaseInventory);
   router.get("/coupons", permit("coupons:read"), crud.listCoupons);

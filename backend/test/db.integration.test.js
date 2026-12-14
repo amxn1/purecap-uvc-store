@@ -261,6 +261,49 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
     assert.equal(quote.totalPaise, 545820);
   });
 
+  await t.test("vendors can report stock only for their assigned inventory lots", async () => {
+    const inventoryPath = "/admin/vendor/inventory";
+    const assignmentPath = `/admin/inventory/${sellableLotId}/vendor`;
+    const lotPath = `${inventoryPath}/${sellableLotId}`;
+    async function createVendor(name) {
+      const email = `${name}@purecap.test`;
+      const password = "StockReport123!";
+      const response = await apiFetch("/admin/staff", jsonReq("POST", {
+        name, email, password, role: "vendor", permissions: ["inventory:write"],
+      }, adminHeaders));
+      assert.equal(response.status, 201);
+      const { data: vendor } = await response.json();
+      assert.deepEqual(vendor.permissions, []);
+      const login = await apiFetch("/admin/auth/login", jsonReq("POST", { email, password }));
+      assert.equal(login.status, 200);
+      const { data: session } = await login.json();
+      return { id: vendor.id, headers: { Authorization: `Bearer ${session.accessToken}` } };
+    }
+    const first = await createVendor("first-vendor");
+    const second = await createVendor("second-vendor");
+    const get = (path, headers) => apiFetch(path, { headers });
+    const put = (path, data, headers) => apiFetch(path, jsonReq("PUT", data, headers));
+    assert.equal((await get(inventoryPath)).status, 401);
+    assert.equal((await get(inventoryPath, adminHeaders)).status, 403);
+    assert.equal((await get("/admin/orders", first.headers)).status, 403);
+    assert.equal((await get("/admin/inventory", first.headers)).status, 403);
+    assert.equal((await put(assignmentPath, { vendorId: first.id }, first.headers)).status, 403);
+    assert.equal((await put(assignmentPath, { vendorId: first.id }, adminHeaders)).status, 200);
+    const assigned = (await (await get(inventoryPath, first.headers)).json()).data.lots;
+    assert.deepEqual(assigned.map(lot => lot.id), [sellableLotId]);
+    assert.deepEqual((await (await get(inventoryPath, second.headers)).json()).data.lots, []);
+    assert.equal((await put(lotPath, { quantity: 12 }, second.headers)).status, 404);
+    const before = await Inventory.findById(sellableLotId).lean();
+    assert.equal((await put(lotPath, { quantity: 12 }, first.headers)).status, 200);
+    const after = await Inventory.findById(sellableLotId).lean();
+    assert.equal(after.vendorReport.quantity, 12);
+    assert.equal(after.onHand, before.onHand);
+    assert.equal((await put(assignmentPath, { vendorId: second.id }, adminHeaders)).status, 200);
+    assert.equal((await put(lotPath, { quantity: 4 }, first.headers)).status, 404);
+    assert.equal((await (await get(inventoryPath, second.headers)).json()).data.lots[0].report, null);
+    assert.equal((await put(assignmentPath, { vendorId: null }, adminHeaders)).status, 200);
+  });
+
   await t.test("cart merge, addresses, wishlist, batch holds, transactional fulfillment, reviews, soft-archive, and audit", async () => {
     // Re-login buyer
     const login = await apiFetch("/auth/login", jsonReq("POST", {
