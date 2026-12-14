@@ -15,10 +15,10 @@ export default function Signup() {
       <div className="signup-split">
         <aside className="signup-showcase">
           <div className="signup-showcase-media" aria-hidden="true">
-            <ProductVisual src="/images/purecap-hero.webp" alt="PureCap UV-C insulated bottle" />
+            <ProductVisual src="/images/blueberry-pedestal.webp" alt="" />
           </div>
           <p className="eyebrow">PURECAP ACCOUNT</p>
-          <h2>Hydration updates, built around your preferences.</h2>
+          <h2>Your bottles, in one place.</h2>
           <p className="muted">
             Create an account to speed up checkout, manage delivery addresses, and optionally hear first when new PureCap editions or spare caps drop.
           </p>

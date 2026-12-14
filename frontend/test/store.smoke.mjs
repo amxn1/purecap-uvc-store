@@ -54,6 +54,9 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
     const text = await response.text();
     if (path === "/shop") {
       assert.match(text, /\/images\/avocado-care\.webp/);
+      assert.match(text, /aria-label="Bottle capacity"/);
+      assert.match(text, /aria-label="Sort bottles"/);
+      assert.match(text, /href="\/products\/purecap-one\?variant=/);
       assert.doesNotMatch(text, /class="css-bottle"/);
     }
     if (path === "/cart" || path === "/checkout") {
@@ -82,7 +85,13 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
         await image.arrayBuffer();
       }
     }
-    if (path === "/products/purecap-one") assert.match(text, /PureCap One/);
+    if (path === "/products/purecap-one") {
+      assert.match(text, /PureCap One/);
+      assert.match(text, /aria-label="Interactive bottle"/);
+      assert.match(text, /aria-label="Forest"/);
+      // The isolated catalog only offers one finish and capacity.
+      assert.doesNotMatch(text, /aria-label="(Rose|Yellow|Slate|750 mL|350 mL)"/);
+    }
   }
   const headers = { Accept: "text/markdown" };
   for (const path of ["/shop", "/products/purecap-one"]) {

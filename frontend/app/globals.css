@@ -87,11 +87,6 @@ textarea { resize: vertical; }
 .button.small { min-height: 40px; padding: 8px 16px; }
 .text-link { display: inline-flex; align-items: center; width: fit-content; gap: 7px; font-weight: 600; color: var(--forest); font-size: 13px; }
 .text-link.bare { background: transparent; border: 0; padding: 0; }
-.site-ambient-orbs { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
-.ambient-orb { position: absolute; border-radius: 50%; background: radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.18) 38%, rgba(255, 255, 255, 0.06) 70%); border: 1.5px solid rgba(255, 255, 255, 0.6); box-shadow: inset 0 -10px 24px rgba(255, 255, 255, 0.3), 0 18px 40px rgba(25, 45, 38, 0.07); }
-.ambient-orb-1 { width: 170px; height: 170px; top: 14%; left: -45px; opacity: 0.55; }
-.ambient-orb-2 { width: 120px; height: 120px; top: 38%; right: 3%; opacity: 0.45; }
-.ambient-orb-3 { width: 210px; height: 210px; bottom: 8%; right: -60px; opacity: 0.42; }
 .product-visual { position: relative; width: 100%; aspect-ratio: 4/3; overflow: hidden; background: radial-gradient(ellipse at 50% 42%, rgba(255, 255, 255, 0.36), transparent 64%), var(--backdrop-tone, #9bb89f); border-radius: var(--radius); }
 .product-visual img { object-fit: cover; }
 .studio-word { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); font-family: "Poppins", sans-serif; font-weight: 700; font-size: clamp(24px, 3.2vw, 44px); letter-spacing: -.03em; color: rgba(255, 255, 255, 0.44); white-space: nowrap; user-select: none; pointer-events: none; }
@@ -125,37 +120,13 @@ textarea { resize: vertical; }
 .page-intro, .shop-heading { margin-bottom: 28px; }
 .page-intro h1, .shop-heading h1, .form-panel h1 { font-size: clamp(38px, 5vw, 62px); margin-block: 8px 10px; }
 .page-intro p:not(.eyebrow), .shop-heading p { max-width: 620px; font-size: 16px; }
-.filter-bar { display: grid; align-items: end; grid-template-columns: auto repeat(4, minmax(105px, 1fr)) auto auto; gap: 12px; padding: 16px 20px; background: rgba(255, 255, 255, 0.88); border: 1px solid var(--glass-border); border-radius: 22px; box-shadow: var(--shadow-sm); margin-bottom: 24px; }
-.filter-title { display: flex; align-items: center; gap: 6px; align-self: center; font-weight: 700; font-size: 13px; color: var(--forest-deep); }
-.filter-bar label, .stack-form label { display: flex; flex-direction: column; gap: 5px; font-weight: 600; font-size: 13px; color: var(--forest-deep); }
-.filter-bar .text-link { align-self: center; padding-top: 16px; }
-.filter-bar select { padding: 8px 11px; font-size: 13px; border-radius: 12px; }
-.shop-filter-actions { display: flex; align-items: center; gap: 12px; }
-.shop-results-count { margin-bottom: 14px; font-size: 13px; font-weight: 600; color: var(--muted); }
-.catalog-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
-.catalog-grid-single { grid-template-columns: minmax(0, 520px); }
-.catalog-card { display: flex; flex-direction: column; background: rgba(255, 255, 255, 0.88); border: 1px solid var(--glass-border); border-radius: 26px; padding: 12px; box-shadow: var(--shadow-sm); transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
-.catalog-card:hover { transform: translateY(-4px); box-shadow: var(--shadow-md); border-color: #ffffff; }
-.catalog-card .product-visual { border-radius: 18px; }
+.stack-form label { display: flex; flex-direction: column; gap: 5px; font-weight: 600; font-size: 13px; color: var(--forest-deep); }
 /* The studio shots leave room for homepage text on the left. Frame the bottle in the card. */
 .catalog-studio img { object-position: right center; }
 .catalog-strawberry img { object-position: 86% center; }
 .catalog-card .product-visual img, .catalog-card .css-bottle { transition: transform .4s cubic-bezier(.22, 1, .36, 1); }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .catalog-card:hover .catalog-studio img { transform: scale(1.035); }
-}
-.catalog-card:hover .css-bottle { transform: translateX(-50%) scale(1.04) translateY(-4px); }
-.catalog-info { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; padding: 16px 12px 10px; }
-.catalog-copy { min-width: 0; }
-.catalog-variant { font-size: 12px; font-weight: 600; color: #355a48; letter-spacing: .04em; text-transform: uppercase; }
-.catalog-info h2 { font-family: var(--sans); font-size: 24px; font-weight: 700; letter-spacing: -.02em; margin: 4px 0 6px; color: var(--forest-deep); }
-.catalog-description { font-size: 13px; line-height: 1.5; margin-bottom: 10px; max-width: 38ch; }
-.catalog-price { display: flex; align-items: baseline; gap: 8px; }
-.catalog-price span { font-size: 11px; color: var(--muted); }
-.catalog-link { flex: 0 0 auto; white-space: nowrap; }
-@media (max-width: 1050px) {
-  .catalog-info { flex: 1; flex-direction: column; align-items: flex-start; }
-  .catalog-link { margin-top: auto; }
 }
 .price { font-size: 17px; color: var(--forest-deep); font-weight: 700; }
 .demo-caption { padding: 0 10px 5px; font-size: 12px; }
@@ -262,9 +233,6 @@ textarea { resize: vertical; }
 @media (max-width: 975px) {
   .container { width: min(1240px, calc(100% - 60px)); }
   .small-container { width: min(565px, calc(100% - 36px)); }
-  .filter-bar { grid-template-columns: repeat(4, minmax(105px, 1fr)); }
-  .filter-title { grid-column: 1/-1; }
-  .filter-bar .text-link { padding-top: 0; }
   .product-related ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 720px) {
@@ -283,15 +251,12 @@ textarea { resize: vertical; }
   .footer-grid { grid-template-columns: 1fr 1fr; row-gap: 20px; }
   .footer-signup { grid-column: 1/-1; }
   .page-section { padding-block: 29px 39px; }
-  .catalog-grid, .support-cards, .product-related ul { grid-template-columns: 1fr; }
-  .catalog-info { flex-direction: column; align-items: flex-start; }
-  .filter-bar { grid-template-columns: repeat(2, minmax(96px, 1fr)); }
+  .support-cards, .product-related ul { grid-template-columns: 1fr; }
   .panel { padding: 18px; }
   .admin-layout { grid-template-columns: 1fr; }
   .admin-sidebar { padding: 15px; }
   .admin-sidebar .list-nav { display: flex; flex-wrap: wrap; gap: 2px; }
   .admin-sidebar .list-nav a, .admin-sidebar .list-nav button { padding: 5px 6px; font-size: 12px; }
-  .site-ambient-orbs { display: none; }
 }
 @media (max-width: 420px) {
   .admin-kpis { grid-template-columns: 1fr; }

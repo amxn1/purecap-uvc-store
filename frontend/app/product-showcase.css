@@ -2,6 +2,107 @@
   margin-bottom: 24px;
 }
 
+.commerce-product { padding-top: 18px; }
+.bottle-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(30px, 6vw, 110px);
+}
+.bottle-gallery { min-width: 0; }
+.bottle-frame {
+  position: relative;
+  height: clamp(420px, 40vw, 670px);
+  background: color-mix(in srgb, var(--finish) 50%, #f6f5eb);
+  border-radius: 24px;
+  overflow: hidden;
+  transition: background-color .45s;
+}
+.bottle-frame > img, .gallery-rail img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.bottle-gallery .studio-frame { object-position: 81% center; }
+.bottle-gallery[data-fruit=strawberry] .studio-frame { object-position: 73% center; }
+.bottle-frame .icon-btn { position: absolute; right: 16px; top: 16px; background: var(--paper); }
+.bottle-frame .pc-toggle {
+  position: absolute;
+  bottom: 5%;
+  left: 50%;
+  translate: -50% 0;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 10px 22px;
+  font-size: 13px;
+  border-radius: 40px;
+  border: none;
+}
+.gallery-rail { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.gallery-rail button {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  width: clamp(52px, 6vw, 76px);
+  aspect-ratio: 1;
+  padding: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #e8ebe1;
+  border: none;
+  color: var(--ink);
+  font-size: 12px;
+  outline-offset: 3px;
+}
+.gallery-rail button:has(img) { display: block; }
+.gallery-rail [aria-pressed=true], .gallery-rail button:hover { outline: 1px solid var(--forest); }
+.bottle-gallery .detail-dialog { width: min(1100px, 94vw); background: var(--paper); }
+.gallery-zoom { width: 100%; max-height: 72svh; object-fit: contain; }
+.bottle-buy { max-width: 520px; }
+.bottle-buy h1 { margin: 12px 0; font-size: clamp(40px, 5.3vw, 84px); line-height: 1; font-weight: 600; letter-spacing: -.065em; }
+.bottle-price, .bottle-price span, .bottle-actions, .bottle-status { display: flex; align-items: center; gap: 14px; }
+.bottle-price { margin-bottom: 16px; }
+.bottle-price strong { font-size: 24px; letter-spacing: -.04em; font-weight: 500; }
+.bottle-price span { font-size: 13px; gap: 6px; }
+.bottle-buy fieldset { margin: 22px 0; }
+.bottle-buy legend { font-size: 14px; font-weight: 600; }
+.bottle-buy legend span { margin-left: 8px; font-weight: 400; color: var(--muted); }
+.bottle-swatches button {
+  padding: 4px;
+  border-radius: 50%;
+  background: transparent;
+  border: 1px solid transparent;
+  margin-right: 8px;
+}
+.bottle-swatches button span { display: block; width: 35px; height: 35px; border-radius: 50%; border: 1px solid #0001; }
+.bottle-sizes button {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 18px;
+  background: transparent;
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 8px 6px 0;
+  color: var(--ink);
+  font-size: 14px;
+}
+.bottle-buy fieldset button:is(:hover, [aria-pressed=true]) { border-color: var(--forest); }
+.bottle-actions .button { flex: 1; min-height: 54px; font-size: 15px; }
+.bottle-actions .icon-btn { width: 54px; height: 54px; }
+.bottle-status { font-size: 13px; margin-top: 12px; flex-wrap: wrap; }
+.bottle-status:empty { margin-top: 0; }
+@media (max-width: 760px) {
+  .bottle-detail { grid-template-columns: minmax(0, 1fr); gap: 26px; }
+  .bottle-frame { height: clamp(290px, 78vw, 460px); }
+  .bottle-gallery .studio-frame { object-position: 92% center; }
+  .bottle-gallery[data-fruit=strawberry] .studio-frame { object-position: 80% center; }
+  .bottle-buy { max-width: none; }
+  .bottle-buy h1 { font-size: clamp(38px, 10vw, 58px); }
+  .bottle-buy p { font-size: 14px; }
+  .bottle-buy .eyebrow { font-size: 11px; }
+  .bottle-price strong { font-size: 21px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bottle-frame > img { animation: detail-reveal .4s ease-out; }
+}
+
 .commerce-product-buy {
   display: grid;
   grid-template-columns: minmax(200px, .75fr) minmax(0, 1.45fr) minmax(236px, .84fr);

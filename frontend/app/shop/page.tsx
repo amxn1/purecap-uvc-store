@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { ArrowRight, ChevronRight, SearchX, SlidersHorizontal } from "lucide-react";
+import { ArrowUpRight, SearchX, Sun } from "lucide-react";
+import { CollectionTools } from "@/components/collection-tools";
 import { ProductVisual } from "@/components/product-visual";
 import { editions } from "@/components/studio-fruit";
 import { listProducts, money } from "@/lib/catalog";
@@ -33,11 +34,14 @@ export default async function Shop({ searchParams }: { searchParams: Promise<Sea
     const field = value(key);
     if (field) query.set(key, field);
   }
-  const { data, meta } = await listProducts(query.toString());
+  const [{ data, meta }, colorCatalog] = await Promise.all([
+    listProducts(query.toString()),
+    value("color") ? listProducts("limit=50") : null,
+  ]);
+  const finishes = [...new Set((colorCatalog?.data ?? data).flatMap(p => p.variants.map(v => v.color)))].sort();
   const page = meta?.page ?? Number(value("page") || 1);
   const pages = meta ? Math.max(1, Math.ceil(meta.total / meta.limit)) : 1;
   const total = meta?.total ?? data.length;
-  const hasFilters = ["q", "capacityMl", "color", "maxPricePaise", "sort"].some((key) => Boolean(value(key)));
   function pageHref(next: number) {
     const copy = new URLSearchParams(query);
     copy.set("page", String(next));
@@ -61,52 +65,43 @@ export default async function Shop({ searchParams }: { searchParams: Promise<Sea
   };
   return <section className="container page-section commerce-shop">
     <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(collectionJsonLd).replace(/</g, "\\u003c") }} />
-    <nav aria-label="Breadcrumb" className="breadcrumbs">
-      <Link href="/">Home</Link><ChevronRight size={14} aria-hidden="true" /><span aria-current="page">Shop</span>
-    </nav>
-    <header className="shop-heading">
-      <p className="eyebrow">PureCap Studio Collection</p>
+    <header className="collection-cover">
+      <p><Sun size={17} aria-hidden /> Insulated UV-C bottles</p>
       <h1>The collection</h1>
-      <p>Insulated bottles with a rechargeable UV-C cap for already potable water.</p>
+      <Link href="/how-it-works">How the cap works <ArrowUpRight size={17} aria-hidden /></Link>
     </header>
-    <div className="shop-layout">
-      <form className="filter-bar shop-filters" action="/shop" aria-label="Filter bottles">
-        <div className="filter-title"><SlidersHorizontal size={17} aria-hidden="true" /> Filters</div>
-        {value("q") && <input type="hidden" name="q" value={value("q")} />}
-        <label>Capacity<select name="capacityMl" defaultValue={value("capacityMl")}><option value="">Any capacity</option><option value="350">350 mL</option><option value="500">500 mL</option><option value="750">750 mL</option></select></label>
-        <label>Color<select name="color" defaultValue={value("color")}><option value="">Any color</option><option value="Forest">Forest</option><option value="Slate">Slate</option><option value="Yellow">Yellow</option><option value="Rose">Rose</option></select></label>
-        <label>Price<select name="maxPricePaise" defaultValue={value("maxPricePaise")}><option value="">Any price</option><option value="250000">Up to ₹2,500</option><option value="300000">Up to ₹3,000</option><option value="400000">Up to ₹4,000</option></select></label>
-        <label>Sort<select name="sort" defaultValue={value("sort")}><option value="">Featured</option><option value="price-asc">Price low to high</option><option value="price-desc">Price high to low</option><option value="newest">Newest</option></select></label>
-        <div className="shop-filter-actions">
-          <button className="button small" type="submit">Apply filters</button>
-          {hasFilters && <Link className="text-link" href="/shop">Clear</Link>}
-        </div>
-      </form>
-      <div className="shop-results">
-        <p className="shop-results-count">{total} {total === 1 ? "bottle" : "bottles"}</p>
+    <CollectionTools key={query.toString()} query={query.toString()} total={total} finishes={finishes} />
+    <div className="shop-results">
         {data.length > 0 ? <div className={`catalog-grid${data.length === 1 ? " catalog-grid-single" : ""}`}>
           {data.map((product) => {
             const variant = product.variants[0];
             const edition = editions.find(({ name }) => product.slug === `purecap-${name.toLowerCase()}`);
             const path = `/products/${product.slug}`;
+            const href = variant && (value("color") || value("capacityMl")) ? path + "?variant=" + encodeURIComponent(variant.id) : path;
+            const finishes = product.variants.filter((item, i, variants) => variants.findIndex(v => v.color === item.color) === i);
             return <article className="catalog-card" key={product.id}>
-              <Link href={path} className="catalog-media" tabIndex={-1} aria-hidden="true">
-                <ProductVisual
-                  src={edition ? `/images/${edition.fruit}-care.webp` : product.gallery[0]?.url}
-                  className={edition ? `catalog-studio catalog-${edition.fruit}` : ""}
-                  color={variant?.colorCode}
-                  backdrop={product.backdropColor}
-                  title={product.title}
-                />
+              <Link href={href} className="catalog-media" tabIndex={-1} aria-hidden="true">
+                {edition && variant && /beige|black|mint/i.test(variant.color) ?
+                  <span className="finish-preview" style={{ "--finish": variant.colorCode } as React.CSSProperties}><span className="pc-sample" /></span> :
+                  <ProductVisual
+                    src={edition ? `/images/${edition.fruit}-care.webp` : product.gallery[0]?.url}
+                    className={edition ? `catalog-studio catalog-${edition.fruit}` : ""}
+                    color={variant?.colorCode} backdrop={product.backdropColor} title={product.title}
+                  />}
+                <span className="catalog-open"><ArrowUpRight size={19} /></span>
               </Link>
               <div className="catalog-info">
-                <div className="catalog-copy">
-                  {variant && <p className="catalog-variant">{variant.capacityMl} mL · {variant.color}</p>}
-                  <h2><Link href={path}>{product.title}</Link></h2>
-                  {product.shortDescription && <p className="catalog-description">{product.shortDescription}</p>}
-                  {variant && <div className="catalog-price"><strong className="price">{money(variant.pricePaise, variant.currency)}</strong>{product.isDemo && <span>Preview price</span>}</div>}
-                </div>
-                <Link className="button secondary catalog-link" aria-label={`View ${product.title}`} href={path}>View bottle <ArrowRight size={16} aria-hidden="true" /></Link>
+                <h2><Link href={href}>{product.title}</Link></h2>
+                {variant && <>
+                  <div className="catalog-price">{money(variant.pricePaise, variant.currency)}{product.isDemo && <small>Preview price</small>}</div>
+                  <p className="catalog-variant">{variant.capacityMl} mL · {variant.color}</p>
+                  <div className="finish-links">
+                    {finishes.map(item => <Link key={item.id} href={path + "?variant=" + encodeURIComponent(item.id)}
+                      title={item.color} aria-label={`View ${product.title} in ${item.color}`}>
+                      <span style={{ backgroundColor: item.colorCode }} />
+                    </Link>)}
+                  </div>
+                </>}
               </div>
             </article>;
           })}
@@ -119,7 +114,6 @@ export default async function Shop({ searchParams }: { searchParams: Promise<Sea
           <span>Page {page} of {pages}</span>
           {page < pages && <Link className="button secondary" href={pageHref(page + 1)}>Next</Link>}
         </nav>}
-      </div>
     </div>
   </section>;
 }

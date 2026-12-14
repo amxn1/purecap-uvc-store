@@ -6,6 +6,7 @@ import { ProductBuy } from "@/components/product-buy";
 import { PureCapProductHero } from "@/components/purecap-product-hero";
 import { ProductVisual } from "@/components/product-visual";
 import { ReviewPanel } from "@/components/review-panel";
+import { editions } from "@/components/studio-fruit";
 import { getProduct, getReviews } from "@/lib/catalog";
 
 type Props = { params: Promise<{ slug: string }>; searchParams: Promise<{ variant?: string | string[] }> };
@@ -92,7 +93,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
       <Link href="/shop">Shop</Link><ChevronRight size={14} aria-hidden="true" />
       <span aria-current="page">{product.title}</span>
     </nav>
-    {["purecap-one", "purecap-pro", "purecap-mini", "purecap-go"].includes(slug) ? <PureCapProductHero product={featuredProduct} /> : <ProductBuy product={featuredProduct} />}
+    {editions.some(e => "purecap-" + e.name.toLowerCase() === slug) ? <PureCapProductHero key={chosen?.id ?? slug} product={featuredProduct} /> : <ProductBuy key={chosen?.id ?? slug} product={featuredProduct} />}
     <div className="detail-sections">
       <section className="panel commerce-detail-panel">
         <h2><ListChecks size={22} aria-hidden="true" /> Specifications</h2>
@@ -112,12 +113,14 @@ export default async function ProductPage({ params, searchParams }: Props) {
     <ReviewPanel product={product} reviews={reviews} />
     {related.length > 0 && <section className="product-related">
       <h2>Related products</h2>
-      <ul>{related.map((item) => <li key={item.id}>
+      <ul>{related.map((item) => {
+        const edition = editions.find(e => "purecap-" + e.name.toLowerCase() === item.slug);
+        return <li key={item.id}>
         <Link href={`/products/${item.slug}`}>
-          <ProductVisual src={item.gallery[0]?.url} color={item.variants?.[0]?.colorCode} backdrop={item.backdropColor} title={item.title} studioBottle={true} />
+          <ProductVisual src={edition ? `/images/${edition.fruit}-care.webp` : item.gallery[0]?.url} className={edition ? `catalog-studio catalog-${edition.fruit}` : ""} color={item.variants?.[0]?.colorCode} backdrop={item.backdropColor} title={item.title} />
           <span>{item.title} <ArrowRight size={16} aria-hidden="true" /></span>
         </Link>
-      </li>)}</ul>
+      </li>})}</ul>
     </section>}
   </div>;
 }

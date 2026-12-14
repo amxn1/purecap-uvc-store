@@ -3,10 +3,8 @@
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, BatteryCharging, CircleDot, Droplet, Thermometer } from "lucide-react";
 import { useRef, useState, type CSSProperties } from "react";
-import type { HomeContent, Product } from "@/lib/catalog";
+import { money, type HomeContent, type Product } from "@/lib/catalog";
 import { PureCapBottle3D } from "./purecap-bottle-3d";
-import { InstallAppButton } from "./pwa-install";
-import { useStore } from "./store-state";
 import { editions, finishFruit, FloatingFruit, type Fruit } from "./studio-fruit";
 
 function StudioPhoto({ fruit, scene }: { fruit: Fruit; scene: "pedestal" | "care" }) {
@@ -47,8 +45,6 @@ function Stepper({ subject, step }: { subject: string; step: (delta: number) => 
 }
 
 export function BottleHeroSlider({ initialProducts, homeContent }: { initialProducts: Product[]; homeContent: HomeContent }) {
-  const { cart, customer } = useStore();
-  const count = cart.reduce((total, item) => total + item.quantity, 0);
   const cms = homeContent.isDemo ? undefined : homeContent;
   const models = editions.map((edition) => {
     const slug = "purecap-" + edition.name.toLowerCase();
@@ -103,28 +99,7 @@ export function BottleHeroSlider({ initialProducts, homeContent }: { initialProd
   }
 
   return (
-    <div className="pc-studio" style={{ "--pc-finish": color, "--pc-direction": direction } as CSSProperties}>
-      <header className="pc-header">
-        <Link className="pc-logo" href="/shop" aria-label="PureCap shop">PureCap</Link>
-        <nav aria-label="Bottle models" onKeyDown={(event) => {
-          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-          event.preventDefault();
-          const next = (index + (event.key === "ArrowRight" ? 1 : -1) + models.length) % models.length;
-          showModel(next, event.key === "ArrowRight" ? 1 : -1);
-          event.currentTarget.querySelectorAll("button")[next]?.focus();
-        }}>
-          {models.map(({ name, slug }, i) => (
-            <button key={slug} type="button" aria-pressed={i === index} onClick={() => showModel(i)}>
-              <span>PureCap </span>{name}
-            </button>
-          ))}
-        </nav>
-        <div className="pc-actions">
-          <Link href="/cart">Cart{count > 0 && " (" + count + ")"}</Link>
-          <Link href={customer ? "/account" : "/signup"}>{customer ? "Account" : "Register"}</Link>
-        </div>
-      </header>
-
+    <div className="pc-studio pc-home" style={{ "--pc-finish": color, "--pc-direction": direction } as CSSProperties}>
       <section className="pc-scene pc-hero" aria-label="Bottle preview"
         onTouchStart={(event) => {
           if ((event.target as HTMLElement).closest(".pc-model,button,a")) return;
@@ -141,6 +116,20 @@ export function BottleHeroSlider({ initialProducts, homeContent }: { initialProd
           if (Math.abs(dx) > Math.max(55, Math.abs(dy) * 1.5)) showModel(index + (dx > 0 ? -1 : 1));
         }}>
         <FloatingFruit fruit={fruit} />
+        <nav className="model-tabs" aria-label="Bottle models" onKeyDown={(event) => {
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+          event.preventDefault();
+          const delta = event.key === "ArrowRight" ? 1 : -1;
+          const next = (index + delta + models.length) % models.length;
+          showModel(next, delta);
+          event.currentTarget.querySelectorAll("button")[next]?.focus();
+        }}>
+          {models.map(({ name, slug, color: tone }, i) => (
+            <button key={slug} type="button" aria-pressed={i === index} onClick={() => showModel(i)}>
+              <i aria-hidden style={{ backgroundColor: tone }} />{name}
+            </button>
+          ))}
+        </nav>
         <h1 aria-live="polite" aria-atomic="true">
           {previous !== null && <span className="pc-leaving" aria-hidden key={"old-" + previous}
             onAnimationEnd={() => setPrevious(null)}>PureCap {models[previous].name}</span>}
@@ -151,41 +140,37 @@ export function BottleHeroSlider({ initialProducts, homeContent }: { initialProd
         </div>
         <div className="pc-controls">
           <Stepper subject="model" step={(delta) => showModel(index + delta)} />
-          <Link href={href}>Shop Now</Link>
+          <Link href={href}>Shop {model.name}{variant && <span>{money(variant.pricePaise, variant.currency)}</span>} <ArrowRight size={18} /></Link>
         </div>
       </section>
 
       <section className="pc-scene pc-intro">
         <StudioPhoto fruit={fruit} scene="pedestal" />
         <div className="pc-copy">
-          <p>{cms?.hero?.title?.trim() || "Stay Fresh. Stay Pure."}</p>
+          <p>{cms?.hero?.title?.trim() || "Insulated stainless steel"}</p>
           <h2>PureCap<br />{model.name}</h2>
           <p className="pc-description">{cms?.hero?.description?.trim() || product?.shortDescription || model.copy}</p>
-          <Link className="pc-pill" href={href}>Shop Now</Link>
+          <Link className="pc-pill" href={href}>Explore {model.name} <ArrowRight size={17} /></Link>
         </div>
       </section>
 
       <section className="pc-scene pc-details">
         <StudioPhoto fruit={fruit} scene="care" />
         <div className="pc-copy">
-          <p>Made for daily refills.</p>
-          <h2>{title}</h2>
+          <p>Inside {title}</p>
+          <h2>Made for daily refills.</h2>
           <ul>
             {details.map(({ icon: Icon, label }) => (
               <li key={label}><Icon strokeWidth={1.35} aria-hidden />{label}</li>
             ))}
           </ul>
-          <Link className="pc-pill" href={href}>Shop Now</Link>
+          <Link className="pc-pill" href="/how-it-works">How it works <ArrowRight size={17} /></Link>
         </div>
       </section>
 
       <section className="pc-scene pc-finishes">
-        {editions.map(({ fruit: name }) => (
-          <div key={name} className="pc-corners" data-active={name === fruit} aria-hidden="true"
-            style={{ "--corner-image": `url(/images/${name}-orchard.webp)` } as CSSProperties} />
-        ))}
-        <p>{live ? "Choose Your Color" : "Preview Your Color"}</p>
-        <h2>{title}</h2>
+        <p>{title} {variant && " · " + variant.capacityMl + " mL"}</p>
+        <h2>{live ? "Choose your color" : "Preview the colors"}</h2>
         <div className="pc-picker">
           {colors.length > 1 && <Stepper subject="color" step={stepColor} />}
           <div className="pc-options" role="group" aria-label="Bottle colors">
@@ -199,16 +184,10 @@ export function BottleHeroSlider({ initialProducts, homeContent }: { initialProd
             ))}
           </div>
         </div>
-        <Link className="pc-pill" href={href}>Shop Now</Link>
+        <Link className="pc-pill" href={href}>Shop {model.name} <ArrowRight size={17} /></Link>
       </section>
       {quote && <figure className="pc-quote"><blockquote>“{quote.quote}”</blockquote><figcaption>{quote.author}</figcaption></figure>}
-      <footer className="pc-footer">
-        <Link href="/shop">Shop all</Link>
-        <Link href="/how-it-works">How it works</Link>
-        <Link href="/care">Care</Link>
-        <Link href="/help">Help</Link>
-        <InstallAppButton className="pc-install" />
-      </footer>
+
     </div>
   );
 }

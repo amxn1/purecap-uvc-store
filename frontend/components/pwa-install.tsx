@@ -69,7 +69,8 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   const [mobileBannerDismissed, setMobileBannerDismissed] = useState(false);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pathname = usePathname();
-  const showFloatingMobileBar = !isInstalled && !mobileBannerDismissed && isMobileDevice && pathname !== "/" && !pathname.startsWith("/admin");
+  const showFloatingMobileBar = !isInstalled && !mobileBannerDismissed && isMobileDevice &&
+    !["/", "/cart", "/checkout"].includes(pathname) && !pathname.startsWith("/admin");
 
   useEffect(() => {
     const info = detectPlatform();

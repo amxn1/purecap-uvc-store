@@ -1,5 +1,7 @@
 /* Cart and checkout share the studio backdrop and the bottle finish swatches. */
-.pc-purchase {
+.pc-studio.pc-purchase {
+  background: var(--paper);
+  padding-top: 0;
   --accent: color-mix(in srgb, var(--pc-finish) 34%, #152821);
   --ink: color-mix(in srgb, var(--pc-finish) 15%, #12241d);
   --line: color-mix(in srgb, var(--accent) 17%, transparent);
@@ -14,11 +16,14 @@
   flex-direction: column;
   border-radius: var(--round);
   overflow: clip;
-  background: var(--pc-tone);
+  background: var(--paper);
 }
 .purchase-scenery {
   position: absolute;
-  inset: 0;
+  inset: 78px 0 0;
+  border-radius: var(--round);
+  overflow: hidden;
+  background: var(--pc-tone);
   z-index: -1;
   pointer-events: none;
 }
@@ -32,21 +37,29 @@
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  padding: 1.5svh 3.2%;
-  text-shadow: var(--shade);
+  min-height: 78px;
+  padding: 0 2.5%;
+  color: var(--ink);
+  font-size: 14px;
 }
 .purchase-nav nav { display: flex; align-items: center; gap: clamp(10px, 1.8vw, 32px); }
 .purchase-nav a { display: inline-flex; align-items: center; min-height: 44px; }
 .purchase-nav .pc-actions a { min-height: auto; }
 .purchase-nav a:is(:hover, [aria-current]) { text-decoration: underline; text-underline-offset: .6em; }
-.purchase-nav .pc-logo { font-size: 1.15em; }
+.purchase-nav nav [aria-current] { font-weight: 600; }
+.purchase-nav nav svg { opacity: .52; }
+.pc-purchase .purchase-card { background: var(--paper); border: none; box-shadow: none; }
+.pc-purchase .purchase-summary { background: #fff; }
+.pc-purchase .purchase-delivery :is(input, select) { border-color: #cbd1c8; }
+.purchase-card .form-status:empty { display: none; }
 .pc-purchase main {
   width: min(86%, 1110px);
   margin: auto;
   padding: clamp(20px, 4svh, 56px) 0 clamp(48px, 12svh, 130px);
 }
 .pc-purchase h1 {
-  font-size: clamp(48px, 6.8vw, 100px);
+  font-size: clamp(44px, 5.3vw, 82px);
+  font-weight: 600;
   text-align: center;
   letter-spacing: -.06em;
   line-height: 1;
@@ -151,6 +164,8 @@
   .purchase-nav { padding-inline: 5%; }
 }
 @media (max-width: 640px) {
+  .purchase-scenery { top: 100px; }
+  .purchase-nav .wordmark { font-size: 22px; }
   .purchase-nav { grid-template-columns: 1fr auto; padding-block: 6px; }
   .purchase-nav nav { grid-row: 2; grid-column: 1 / -1; justify-content: center; gap: 14px; font-size: 13px; }
   .purchase-card { padding: 18px; }

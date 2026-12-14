@@ -7,6 +7,7 @@ import { api, errorMessage, post } from "@/lib/api";
 import { checkoutResult } from "@/lib/order-status";
 import { money } from "@/lib/catalog";
 import { editions, finishFruit, FloatingFruit } from "./studio-fruit";
+import { Wordmark } from "./shell";
 import { useStore, type CartLine } from "./store-state";
 
 function PurchaseStudio({ checkout, children }: { checkout: boolean; children: ReactNode }) {
@@ -20,7 +21,7 @@ function PurchaseStudio({ checkout, children }: { checkout: boolean; children: R
       <div className="purchase-stage">
         <div className="purchase-scenery"><FloatingFruit fruit={fruit} /></div>
         <header className="purchase-nav">
-          <Link className="pc-logo" href="/" aria-label="PureCap home">PureCap</Link>
+          <Wordmark />
           <nav aria-label="Shopping steps">
             <Link href="/shop">Shop</Link><ChevronRight aria-hidden size={15} />
             <Link href="/cart" aria-current={checkout ? undefined : "page"}>Cart{count > 0 && ` (${count})`}</Link>

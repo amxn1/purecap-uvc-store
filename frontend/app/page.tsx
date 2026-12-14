@@ -88,7 +88,7 @@ export default async function Home() {
   };
 
   return (
-    <main id="main">
+    <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(itemListJsonLd).replace(/</g, "\\u003c") }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd).replace(/</g, "\\u003c") }} />
 
@@ -134,6 +134,6 @@ export default async function Home() {
           <Link href="/privacy">Privacy policy</Link>
         </nav>
       </section>
-    </main>
+    </>
   );
 }
