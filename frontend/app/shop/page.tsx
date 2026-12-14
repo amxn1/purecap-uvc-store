@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { ArrowRight, ChevronRight, SearchX, SlidersHorizontal } from "lucide-react";
 import { ProductVisual } from "@/components/product-visual";
+import { editions } from "@/components/studio-fruit";
 import { listProducts, money } from "@/lib/catalog";
 
 export const metadata: Metadata = {
@@ -86,10 +87,17 @@ export default async function Shop({ searchParams }: { searchParams: Promise<Sea
         {data.length > 0 ? <div className={`catalog-grid${data.length === 1 ? " catalog-grid-single" : ""}`}>
           {data.map((product) => {
             const variant = product.variants[0];
+            const edition = editions.find(({ name }) => product.slug === `purecap-${name.toLowerCase()}`);
             const path = `/products/${product.slug}`;
             return <article className="catalog-card" key={product.id}>
               <Link href={path} className="catalog-media" tabIndex={-1} aria-hidden="true">
-                <ProductVisual src={product.gallery[0]?.url} alt={product.gallery[0]?.alt} color={variant?.colorCode} backdrop={product.backdropColor} title={product.title} studioBottle={true} />
+                <ProductVisual
+                  src={edition ? `/images/${edition.fruit}-care.webp` : product.gallery[0]?.url}
+                  className={edition ? `catalog-studio catalog-${edition.fruit}` : ""}
+                  color={variant?.colorCode}
+                  backdrop={product.backdropColor}
+                  title={product.title}
+                />
               </Link>
               <div className="catalog-info">
                 <div className="catalog-copy">

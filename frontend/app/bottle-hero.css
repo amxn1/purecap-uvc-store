@@ -83,7 +83,7 @@
 .pc-corners[data-active=true] { opacity: 1; }
 
 /* Each crop keeps its own shadow. Feather the edges into the studio colour. */
-.pc-hero .pc-photos { container-type: size; }
+.pc-hero .pc-photos, .purchase-scenery .pc-photos { container-type: size; }
 .pc-orchard[data-fruit=avocado] { --studio: #9cab96; --mobile-studio: #9baa95; }
 .pc-orchard[data-fruit=blueberry] { --studio: #8299b1; --mobile-studio: #809ab1; }
 .pc-orchard[data-fruit=lemon] { --studio: #c4a46d; --mobile-studio: #c4a66e; }
@@ -374,7 +374,7 @@
   .pc-options .pc-sample { height: 145px; }
 }
 @media (prefers-reduced-motion: no-preference) and (min-height: 510px) {
-  html:has(.pc-studio) { scroll-snap-type: y proximity; }
+  html:has(.pc-hero) { scroll-snap-type: y proximity; }
   .pc-scene { scroll-snap-align: start; scroll-margin-top: var(--edge); }
   .pc-footer { scroll-snap-align: end; }
 }

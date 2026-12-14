@@ -17,7 +17,7 @@ const navigation = [{ href: "/shop", label: "Shop" }, { href: "/how-it-works", l
 
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const isFullViewport = pathname === "/" || pathname.startsWith("/admin");
+  const isFullViewport = ["/", "/cart", "/checkout"].includes(pathname) || pathname.startsWith("/admin");
   return (
     <StoreProvider>
       <PwaProvider>

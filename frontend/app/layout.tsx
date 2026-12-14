@@ -9,6 +9,7 @@ import "./storefront-polish.css";
 import "./account-polish.css";
 import "./product-showcase.css";
 import "./bottle-hero.css";
+import "./purchase.css";
 
 const site = process.env.NEXT_PUBLIC_SITE_URL ?? "https://purecap.cv";
 

@@ -1,13 +1,55 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, CheckCircle2, LockKeyhole, Minus, Plus, ShieldCheck, ShoppingBag } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ArrowLeft, ArrowRight, CheckCircle2, ChevronRight, Clock, LockKeyhole, Minus, Plus, ShieldCheck, ShoppingBag } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { api, errorMessage, post } from "@/lib/api";
 import { checkoutResult } from "@/lib/order-status";
 import { money } from "@/lib/catalog";
-import { ProductVisual } from "./product-visual";
-import { useStore } from "./store-state";
+import { editions, finishFruit, FloatingFruit } from "./studio-fruit";
+import { useStore, type CartLine } from "./store-state";
+
+function PurchaseStudio({ checkout, children }: { checkout: boolean; children: ReactNode }) {
+  const { cart, customer } = useStore();
+  const first = cart[0];
+  const edition = editions.find(({ name }) => first?.slug === "purecap-" + name.toLowerCase()) ?? editions[0];
+  const fruit = finishFruit(first?.color ?? "", edition.fruit);
+  const count = cart.reduce((sum, item) => sum + item.quantity, 0);
+  return (
+    <div className="pc-studio pc-purchase" style={{ "--pc-finish": first?.colorCode ?? edition.color, "--pc-direction": 1 } as CSSProperties}>
+      <div className="purchase-stage">
+        <div className="purchase-scenery"><FloatingFruit fruit={fruit} /></div>
+        <header className="purchase-nav">
+          <Link className="pc-logo" href="/" aria-label="PureCap home">PureCap</Link>
+          <nav aria-label="Shopping steps">
+            <Link href="/shop">Shop</Link><ChevronRight aria-hidden size={15} />
+            <Link href="/cart" aria-current={checkout ? undefined : "page"}>Cart{count > 0 && ` (${count})`}</Link>
+            <ChevronRight aria-hidden size={15} />
+            {checkout || count ? <Link href="/checkout" aria-current={checkout ? "page" : undefined}>Checkout</Link> : <span>Checkout</span>}
+          </nav>
+          <div className="pc-actions">
+            <Link href="/help">Help</Link>
+            <Link href={customer ? "/account" : "/login"}>{customer ? "Account" : "Sign in"}</Link>
+          </div>
+        </header>
+        <main id="main">{children}</main>
+      </div>
+      <footer className="pc-footer">
+        <Link href="/shop">Shop all</Link>
+        <Link href="/shipping-returns">Shipping &amp; returns</Link>
+        <Link href="/track">Track order</Link>
+        <Link href="/contact">Contact</Link>
+        <Link href="/privacy">Privacy</Link>
+      </footer>
+    </div>
+  );
+}
+
+function BottleThumbnail({ item }: { item: CartLine }) {
+  return <span aria-hidden="true" className="purchase-bottle" style={{ "--finish": item.colorCode } as CSSProperties}>
+    <span className="pc-sample" />
+  </span>;
+}
 
 type Quote = {
   subtotalPaise: number;
@@ -278,9 +320,9 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
   if (checkout && confirmed) {
     const outcome = checkoutResult(confirmed);
     return (
-      <section className="small-container page-section">
-        <div className="panel form-panel">
-          <span className="workspace-icon" aria-hidden="true"><CheckCircle2 size={26} /></span>
+      <PurchaseStudio checkout>
+        <div className="purchase-card purchase-result">
+          {outcome.paid ? <CheckCircle2 size={32} /> : <Clock size={32} />}
           <p className="eyebrow" style={{ marginTop: "12px" }}>{outcome.paid ? "PAYMENT RECEIVED" : "ORDER STATUS"}</p>
           <h1>{outcome.title}</h1>
           <p>
@@ -303,30 +345,37 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
             <Link className="text-link" href="/shop">Continue shopping</Link>
           </div>
         </div>
-      </section>
+      </PurchaseStudio>
     );
   }
 
   const canPay = Boolean(quote?.serviceable && quote.paymentsEnabled && !isDemoOnly &&
     !busy && pinCode === pinInput.trim() && couponCode === couponInput.trim());
 
-  return <section className="container page-section">
-    <div className="page-intro"><p className="eyebrow">PURECAP STORE</p><h1>{checkout ? "Checkout" : "Your cart"}</h1><p>{checkout ? "Check delivery availability, confirm your address, and pay securely via Razorpay." : "Review the items you’ve added."}</p></div>
-    {!cartReady ? <p role="status">Loading cart…</p> : cart.length === 0 ? <div className="empty"><ShoppingBag size={28} /><h2>Your cart is empty</h2><Link className="button" href="/shop">Browse the collection <ArrowRight size={16} /></Link></div> :
-      <div className="two-columns">
-        {checkout ? <section className="panel"><h2>1. Delivery quote</h2><p>Enter your six-digit PIN code to verify serviceability and calculate shipping.</p>
-          <form className="stack-form" onSubmit={submitQuote}>
-            <label>Delivery PIN code<input name="pinCode" inputMode="numeric" autoComplete="postal-code" pattern="[1-9][0-9]{5}" maxLength={6} value={pinInput} onChange={(e) => { setPinInput(e.target.value); setQuote(null); setMessage(""); setPayMessage(""); }} placeholder="Six digits (e.g. 560001)" required /></label>
+  return <PurchaseStudio checkout={checkout}>
+    {!cartReady ? <p className="purchase-loading" role="status">Loading cart…</p> : cart.length === 0 ? (
+      <section className="purchase-empty">
+        <ShoppingBag size={40} strokeWidth={1.4} aria-hidden />
+        <h1>Your cart is empty</h1>
+        {cartIssue && <p role="status">{cartIssue}</p>}
+        <Link className="pc-pill" href="/shop">Browse the collection <ArrowRight size={16} /></Link>
+      </section>
+    ) : <>
+      <h1>{checkout ? "Checkout" : "Your cart"}</h1>
+      <div className="purchase-grid">
+        {checkout ? <section className="purchase-card purchase-delivery"><h2>Delivery</h2><p>Enter your PIN code to check availability and shipping costs.</p>
+          <form className="purchase-fields" onSubmit={submitQuote}>
+            <label>Delivery PIN code<input name="pinCode" inputMode="numeric" autoComplete="postal-code" pattern="[1-9][0-9]{5}" maxLength={6} value={pinInput} onChange={(e) => { setPinInput(e.target.value); setQuote(null); setMessage(""); setPayMessage(""); }} placeholder="6-digit PIN" required /></label>
             <label>Coupon code <input name="couponCode" autoComplete="off" maxLength={32} value={couponInput} onChange={(e) => { setCouponInput(e.target.value); setQuote(null); setMessage(""); setPayMessage(""); }} placeholder="Optional" /></label>
-            <button className="button secondary" disabled={busy}>{busy ? "Checking…" : "Check delivery and total"}</button>
+            <button className="button secondary field-wide" disabled={busy}>{busy ? "Checking…" : "Check delivery and total"}</button>
             <p role="status" className="form-status">{message}</p>
           </form>
           {quote?.serviceable && <p className="notice">Standard delivery is available for PIN {pinCode}.</p>}
 
-          <hr className="separator" />
-          <h2>2. Shipping details &amp; payment</h2>
+          <hr />
+          <h2>Shipping details</h2>
           {savedAddresses.length > 0 && (
-            <label style={{ display: "grid", gap: "6px", marginBottom: "12px", fontWeight: 600, fontSize: "13px" }}>
+            <label className="saved-address">
               Use saved address
               <select
                 value={selectedAddress?.id ?? ""}
@@ -347,34 +396,42 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
               </select>
             </label>
           )}
-          <form id="checkout-pay-form" key={selectedAddress?.id ?? "guest"} className="stack-form" onSubmit={placeOrder}>
+          <form id="checkout-pay-form" key={selectedAddress?.id ?? "guest"} className="purchase-fields" onSubmit={placeOrder}>
             {!customer && (
-              <label>Email for order updates<input name="guestEmail" type="email" autoComplete="email" required /></label>
+              <label className="field-wide">Email for order updates<input name="guestEmail" type="email" autoComplete="email" required /></label>
             )}
             <label>Recipient name<input name="name" defaultValue={selectedAddress?.name ?? customer?.user.name ?? ""} autoComplete="shipping name" maxLength={100} required /></label>
             <label>Mobile phone<input name="phone" type="tel" defaultValue={selectedAddress?.phone ?? ""} autoComplete="shipping tel" minLength={6} maxLength={20} required /></label>
-            <label>Street address<input name="line1" defaultValue={selectedAddress?.line1 ?? ""} autoComplete="shipping address-line1" maxLength={200} required /></label>
-            <label>Apartment / landmark (optional)<input name="line2" defaultValue={selectedAddress?.line2 ?? ""} autoComplete="shipping address-line2" maxLength={200} /></label>
-            <div className="address-preview" style={{ marginBlock: 0 }}>
+            <label className="field-wide">Street address<input name="line1" defaultValue={selectedAddress?.line1 ?? ""} autoComplete="shipping address-line1" maxLength={200} required /></label>
+            <label className="field-wide">Apartment / landmark (optional)<input name="line2" defaultValue={selectedAddress?.line2 ?? ""} autoComplete="shipping address-line2" maxLength={200} /></label>
               <label>City<input name="city" defaultValue={selectedAddress?.city ?? ""} autoComplete="shipping address-level2" maxLength={100} required /></label>
               <label>State<input name="state" defaultValue={selectedAddress?.state ?? ""} autoComplete="shipping address-level1" maxLength={100} required /></label>
-            </div>
             <input type="hidden" name="pincode" value={pinInput || pinCode || selectedAddress?.pincode || ""} />
           </form>
-          <Link href="/cart" className="text-link">Back to cart</Link>
-        </section> : <section className="panel cart-items" aria-label="Cart items">{cart.map((item) => <article className="cart-row" key={item.variantId}>
-          <ProductVisual color={item.colorCode} studioBottle={true} />
-          <div><h3><Link href={`/products/${item.slug}`}>{item.title}</Link></h3><p>{item.capacityMl} mL · {item.color}{item.isDemo && " · Preview"}</p><button className="text-link bare" onClick={() => updateQuantity(item, 0)}>Remove</button></div>
-          <div className="qty"><button aria-label={`Decrease ${item.title} quantity`} onClick={() => updateQuantity(item, item.quantity - 1)}><Minus size={14} /></button><output aria-label="Quantity">{item.quantity}</output><button aria-label={`Increase ${item.title} quantity`} disabled={item.quantity >= item.limit} onClick={() => updateQuantity(item, item.quantity + 1)}><Plus size={14} /></button></div>
+          <Link href="/cart" className="purchase-back"><ArrowLeft size={16} /> Back to cart</Link>
+        </section> : <section className="purchase-card purchase-items" aria-label="Cart items">{cart.map((item) => <article className="purchase-item" key={item.variantId}>
+          <BottleThumbnail item={item} />
+          <div>
+            <h2><Link href={`/products/${item.slug}?variant=${encodeURIComponent(item.variantId)}`}>{item.title}</Link></h2>
+            <p>{item.capacityMl} mL · {item.color}{item.isDemo && " · Preview"}</p>
+          </div>
           <strong>{money(item.quantity * item.pricePaise, item.currency)}</strong>
-        </article>)}{cartIssue && <p role="status" className="notice">{cartIssue}</p>}</section>}
-        <aside className="panel">
+          <div className="qty"><button aria-label={`Decrease ${item.title} quantity`} onClick={() => updateQuantity(item, item.quantity - 1)}><Minus size={14} /></button><output aria-label="Quantity">{item.quantity}</output><button aria-label={`Increase ${item.title} quantity`} disabled={item.quantity >= item.limit} onClick={() => updateQuantity(item, item.quantity + 1)}><Plus size={14} /></button></div>
+          <button className="purchase-remove" aria-label={`Remove ${item.title}`} onClick={() => updateQuantity(item, 0)}>Remove</button>
+        </article>)}{cartIssue && <p role="status" className="notice">{cartIssue}</p>}
+          <Link href="/shop" className="purchase-back"><ArrowLeft size={16} /> Continue shopping</Link>
+        </section>}
+        <aside className="purchase-card purchase-summary">
           <h2>Order summary</h2>
-          <dl className="spec-list">
-            {checkout && cart.map((item) => <div key={item.variantId}><dt>{item.title} × {item.quantity}</dt><dd>{money(item.quantity * item.pricePaise, item.currency)}</dd></div>)}
+          {checkout && cart.map((item) => <div className="purchase-line" key={item.variantId}>
+            <BottleThumbnail item={item} />
+            <div>{item.title} × {item.quantity}<p>{item.capacityMl} mL · {item.color}</p></div>
+            <strong>{money(item.quantity * item.pricePaise, item.currency)}</strong>
+          </div>)}
+          <dl className="purchase-totals">
             <div><dt>Subtotal</dt><dd>{money(quote?.subtotalPaise ?? subtotal, currency)}</dd></div>
             {typeof quote?.discountPaise === "number" && quote.discountPaise > 0 && <div><dt>Discount</dt><dd>−{money(quote.discountPaise, currency)}</dd></div>}
-            <div><dt>Shipping</dt><dd>{quote?.serviceable ? money(quote.shippingPaise, currency) : "Calculated at checkout"}</dd></div>
+            <div><dt>Shipping</dt><dd>{quote?.serviceable ? money(quote.shippingPaise, currency) : checkout ? "Check PIN code" : "Calculated at checkout"}</dd></div>
             {quote?.serviceable && <div><dt>Order total</dt><dd><strong>{money(quote.totalPaise, currency)}</strong></dd></div>}
           </dl>
           <div className="stack-form">
@@ -404,10 +461,11 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
                 </>
               )
             ) : (
-              <Link href="/checkout" className="button">Review checkout <ArrowRight size={16} /></Link>
+              <Link href="/checkout" className="button">Continue to checkout <ArrowRight size={16} /></Link>
             )}
           </div>
         </aside>
-      </div>}
-  </section>;
+      </div>
+    </>}
+  </PurchaseStudio>;
 }

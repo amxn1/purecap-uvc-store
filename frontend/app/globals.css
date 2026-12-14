@@ -137,7 +137,13 @@ textarea { resize: vertical; }
 .catalog-card { display: flex; flex-direction: column; background: rgba(255, 255, 255, 0.88); border: 1px solid var(--glass-border); border-radius: 26px; padding: 12px; box-shadow: var(--shadow-sm); transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
 .catalog-card:hover { transform: translateY(-4px); box-shadow: var(--shadow-md); border-color: #ffffff; }
 .catalog-card .product-visual { border-radius: 18px; }
+/* The studio shots leave room for homepage text on the left. Frame the bottle in the card. */
+.catalog-studio img { object-position: right center; }
+.catalog-strawberry img { object-position: 86% center; }
 .catalog-card .product-visual img, .catalog-card .css-bottle { transition: transform .4s cubic-bezier(.22, 1, .36, 1); }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .catalog-card:hover .catalog-studio img { transform: scale(1.035); }
+}
 .catalog-card:hover .css-bottle { transform: translateX(-50%) scale(1.04) translateY(-4px); }
 .catalog-info { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; padding: 16px 12px 10px; }
 .catalog-copy { min-width: 0; }
@@ -147,6 +153,10 @@ textarea { resize: vertical; }
 .catalog-price { display: flex; align-items: baseline; gap: 8px; }
 .catalog-price span { font-size: 11px; color: var(--muted); }
 .catalog-link { flex: 0 0 auto; white-space: nowrap; }
+@media (max-width: 1050px) {
+  .catalog-info { flex: 1; flex-direction: column; align-items: flex-start; }
+  .catalog-link { margin-top: auto; }
+}
 .price { font-size: 17px; color: var(--forest-deep); font-weight: 700; }
 .demo-caption { padding: 0 10px 5px; font-size: 12px; }
 .pagination { margin-top: 26px; }
@@ -299,9 +309,14 @@ textarea { resize: vertical; }
   margin-top: 8px;
   font-size: 13px;
 }
-@media (max-width: 720px) {
+@media (max-width: 975px) {
   .header-install-btn span { display: none; }
-  .header-install-btn { padding: 0; width: 34px; height: 34px; min-height: 34px; border-radius: 50%; }
+  .button.header-install-btn { padding: 0; width: 34px; height: 34px; min-height: 34px; border-radius: 50%; }
+}
+@media (721px <= width <= 975px) {
+  .header .nav .nav-links { gap: 4px; }
+  .header .nav .nav-links a { padding-inline: 8px; }
+  .nav-icons { white-space: nowrap; }
 }
 
 .pwa-mobile-bar {

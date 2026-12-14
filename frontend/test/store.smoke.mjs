@@ -52,6 +52,15 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
       assert.equal(response.headers.has("x-powered-by"), false);
     }
     const text = await response.text();
+    if (path === "/shop") {
+      assert.match(text, /\/images\/avocado-care\.webp/);
+      assert.doesNotMatch(text, /class="css-bottle"/);
+    }
+    if (path === "/cart" || path === "/checkout") {
+      assert.match(text, /aria-label="Shopping steps"/);
+      assert.equal(text.match(/<main\b/g)?.length, 1);
+      assert.doesNotMatch(text, /aria-label="Main navigation"/);
+    }
     assert.doesNotMatch(text, /NEXT_HTTP_ERROR_FALLBACK;404|12\+ hours|24-hour cold|25\+ cycles|eliminating accidental exposure/);
     if (path === "/") {
       assert.match(text, /aria-label="Bottle models"/);

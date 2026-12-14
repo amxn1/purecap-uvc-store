@@ -6,15 +6,9 @@ import { ProductBuy } from "@/components/product-buy";
 import { PureCapProductHero } from "@/components/purecap-product-hero";
 import { ProductVisual } from "@/components/product-visual";
 import { ReviewPanel } from "@/components/review-panel";
-import { getProduct, getReviews, listProducts } from "@/lib/catalog";
+import { getProduct, getReviews } from "@/lib/catalog";
 
 type Props = { params: Promise<{ slug: string }>; searchParams: Promise<{ variant?: string | string[] }> };
-export const revalidate = 300;
-
-export async function generateStaticParams() {
-  const { data } = await listProducts();
-  return data.map(({ slug }) => ({ slug }));
-}
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
