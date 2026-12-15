@@ -28,11 +28,10 @@ export function PureCapProductHero({ product }: { product: Product }) {
   const photos = [
     ...studioPhotos,
     ...(variant?.gallery ?? []),
-    ...product.gallery.filter(image => image.url !== "/images/purecap-hero.webp"),
-    { url: "/images/purecap-cap.webp", alt: "UV-C cap close-up" },
+    ...product.gallery.filter(image => image.url !== "/images/purecap-hero.webp" && image.url !== "/images/purecap-cap.webp"),
   ].filter((image, i, all) => all.findIndex(other => other.url === image.url) === i);
   const photo = photos[view];
-  const modelView = view === -1;
+  const modelView = view === -1 || !photo;
   const inCart = cart.find(item => item.variantId === selected)?.quantity ?? 0;
   const limit = Math.min(variant?.availableQuantity ?? 0, 10);
   const canAdd = cartReady && limit > inCart;
@@ -92,6 +91,7 @@ export function PureCapProductHero({ product }: { product: Product }) {
   }
 
   function step(delta: number) {
+    if (!photos.length) return;
     setView(current => (current + delta + photos.length) % photos.length);
   }
 

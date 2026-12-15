@@ -4,7 +4,6 @@ const PRECACHE_URLS = [
   "/icons/icon-512.png",
   "/icons/apple-touch-icon.png",
   "/images/purecap-hero.webp",
-  "/images/purecap-cap.webp",
 ];
 
 self.addEventListener("install", (event) => {
