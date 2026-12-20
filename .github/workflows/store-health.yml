@@ -1,0 +1,44 @@
+name: PureCap availability
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "7,37 * * * *"
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check storefront and database readiness
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from "node:fs";
+          import { setTimeout as wait } from "node:timers/promises";
+          const base = "https://purecap.cv";
+          for (const path of ["/", "/api/health/ready"]) {
+            for (let attempt = 1; attempt <= 3; attempt++) {
+              try {
+                const start = Date.now();
+                const res = await fetch(base + path, { signal: AbortSignal.timeout(15000), redirect: "error" });
+                if (res.status !== 200) throw Error("HTTP " + res.status);
+                if (path === "/") {
+                  if (!/PureCap/i.test(await res.text())) throw Error("Storefront unavailable");
+                } else {
+                  const { data } = await res.json();
+                  if (data?.status !== "ok" || data.catalogMode !== "mongodb") throw Error("Database unavailable");
+                }
+                appendFileSync(process.env.GITHUB_STEP_SUMMARY, "- " + path + " responded in " + (Date.now() - start) + " ms\n");
+                break;
+              } catch (error) {
+                console.warn(path, attempt, error.message);
+                if (attempt === 3) {
+                  console.error("::error::" + path + " failed three checks");
+                  process.exitCode = 1;
+                } else await wait(5000);
+              }
+            }
+          }
+          NODE
