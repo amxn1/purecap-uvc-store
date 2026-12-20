@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { StoreProvider, useStore } from "./store-state";
 import { InstallAppButton, PwaProvider } from "./pwa-install";
 import { Subscribe } from "./subscribe";
+import { Traffic } from "./traffic";
 
 export function Wordmark() {
   return <Link className="wordmark" href="/" aria-label="PureCap home">
@@ -26,6 +27,7 @@ export function Shell({ children }: { children: ReactNode }) {
     <StoreProvider>
       <PwaProvider>
         <a className="skip-link" href="#main">Skip to content</a>
+        <Traffic />
         {isFullViewport ? children : <div className="storefront"><Header key={pathname} /><main id="main">{children}</main><Footer /></div>}
       </PwaProvider>
     </StoreProvider>

@@ -22,6 +22,7 @@ const userSchema = new Schema({
 }, { timestamps: true })
 
 userSchema.index({ accountType: 1, createdAt: -1 })
+userSchema.index({ accountType: 1, verifiedAt: -1 })
 
 userSchema.pre('validate', function () {
   if ((this.accountType === 'customer') !== (this.role === 'customer')) {

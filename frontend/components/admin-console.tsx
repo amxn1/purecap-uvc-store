@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  ArrowLeft, ArrowUpRight, BarChart3, CircleDollarSign, ClipboardList, LayoutDashboard,
+  ArrowLeft, ArrowUpRight, BarChart3, CircleDollarSign, ClipboardList, LayoutDashboard, MessageSquare,
   LayoutTemplate, LifeBuoy, LogOut, Package, Printer, ShieldCheck, ShoppingBag, Star, Tag, Truck, Upload, UsersRound, Warehouse,
 } from "lucide-react";
 import { api, downloadCsv, errorMessage, post } from "@/lib/api";
@@ -14,6 +14,7 @@ import { money, type HomeContent, type Product } from "@/lib/catalog";
 import { useResource } from "@/lib/resource";
 import { labelStatus, OrderSummary, OrderTable, type Order } from "./order-details";
 import { useStore } from "./store-state";
+import { ActivityReport, FeedbackInbox, type ActivityData, type FeedbackItem } from "./activity-report";
 
 export const adminSections = {
   dashboard: { title: "Overview", description: "Review performance, fulfillment and stock alerts.", path: "/dashboard", permission: "dashboard:read", tasks: ["Revenue by date", "Order status breakdown", "Low-stock inventory"] },
@@ -26,12 +27,14 @@ export const adminSections = {
   reviews: { title: "Reviews", description: "Review verified-purchase submissions.", path: "/reviews", permission: "reviews:moderate", tasks: ["Approve, reject or remove reviews", "Inspect rating and order eligibility"] },
   content: { title: "Homepage content", description: "Prepare and publish homepage updates.", path: "/content/home", permission: "content:read", tasks: ["Edit hero and banners", "Curate featured collections", "Preview approved testimonials"] },
   shipping: { title: "Shipping", description: "Record carrier and tracking IDs from an order.", path: "/orders", permission: "orders:read", tasks: ["Manual carrier and tracking", "Dispatch and delivery status"] },
-  analytics: { title: "Analytics", description: "Review store performance over a selected period.", path: "/analytics", permission: "analytics:read", tasks: ["Top-selling products", "Revenue by date range", "CSV export"] },
+  analytics: { title: "Analytics", description: "Track visits, registrations, purchases and service health.", path: "/analytics", permission: "analytics:read", tasks: ["Daily acquisition", "CSV export"] },
+  feedback: { title: "Feedback", description: "The latest 50 private customer ratings and comments.", path: "/feedback", permission: "feedback:read", tasks: ["Read feedback"] },
   staff: { title: "Staff access", description: "Configure scoped access and review audit events.", path: "/staff", permission: null, tasks: ["Provision staff", "Assign restricted permissions", "Review sensitive activity"] },
 } as const;
 export type AdminSection = keyof typeof adminSections;
 
 const adminIcons = {
+  feedback: MessageSquare,
   dashboard: LayoutDashboard, products: Package, inventory: Warehouse, orders: ClipboardList, customers: UsersRound,
   support: LifeBuoy, coupons: Tag, reviews: Star, content: LayoutTemplate, shipping: Truck, analytics: BarChart3, staff: ShieldCheck,
 };
@@ -42,6 +45,7 @@ const allStaffPermissions = [
   "dashboard:read",
   "analytics:read",
   "analytics:export",
+  "feedback:read",
   "orders:read",
   "orders:write",
   "shipments:write",
@@ -88,6 +92,7 @@ type SupportTicket = {
 };
 
 type Dashboard = {
+  activity?: ActivityData;
   orders: number;
   paidOrders?: number;
   revenuePaise: number;
@@ -368,11 +373,11 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
     void change("POST", `/admin/orders/${orderId}/shipments`, { carrier, trackingId, trackingUrl: trackingUrl || undefined }, "Shipment recorded.");
   }
 
-  async function exportAnalytics() {
+  async function exportAnalytics(acquisition = false) {
     if (!staff) return;
     setWorking(true);
     setMessage("");
-    try { await downloadCsv(`/admin/analytics/export${query ? `?${query}` : ""}`, staff.accessToken, "purecap-revenue.csv"); }
+    try { await downloadCsv(`/admin/analytics/${acquisition ? "acquisition" : "export"}${query ? `?${query}` : ""}`, staff.accessToken, acquisition ? "purecap-acquisition.csv" : "purecap-revenue.csv"); }
     catch (error) { setMessage(errorMessage(error)); }
     finally { setWorking(false); }
   }
@@ -483,13 +488,16 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
         {result.loading && <p role="status">Loading…</p>}
         {result.error && <p className="notice" role="status">{result.error}</p>}
         {section === "dashboard" && <DashboardView data={dashboardData} />}
+        {section === "feedback" && Array.isArray(result.data) && <FeedbackInbox items={result.data as FeedbackItem[]} />}
         {section === "analytics" && <>
           <form className="panel admin-filter" onSubmit={filter}>
             <label>From (UTC)<input type="date" name="from" /></label>
             <label>Through (UTC)<input type="date" name="to" /></label>
             <button className="button">Apply dates</button>
-            {canExport && <button className="button secondary" type="button" disabled={working} onClick={exportAnalytics}>Export revenue CSV</button>}
+            {canExport && <button className="button secondary" type="button" disabled={working} onClick={() => exportAnalytics()}>Export revenue CSV</button>}
+            {canExport && <button className="button secondary" type="button" disabled={working} onClick={() => exportAnalytics(true)}>Export acquisition CSV</button>}
           </form>
+          {dashboardData?.activity && <ActivityReport activity={dashboardData.activity} />}
           <div className="admin-tools"><DashboardView data={dashboardData} /></div>
           <section className="panel admin-tools"><h2>Top-selling variants</h2>
             {dashboardData?.topProducts.length ? <ul className="stack-list">{dashboardData.topProducts.map((item) => <li key={item.variantId}>{item.title} · {item.quantity} units{item.revenuePaise !== undefined ? ` · ${money(item.revenuePaise)}` : ""}</li>)}</ul> : <p className="muted">No sales have been recorded in this date range.</p>}

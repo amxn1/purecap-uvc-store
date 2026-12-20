@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import { ApiError, send } from "./http.js";
 import { Inventory, Order } from "./models/index.js";
+import { activityReport } from "./insights.js";
 
 const dayMs = 86_400_000;
 const dates = z.object({ from: z.string().date().optional(), to: z.string().date().optional() }).strict();
@@ -22,7 +23,7 @@ function range(query) {
   const lastDay = new Date(`${input.to ?? today}T00:00:00.000Z`);
   const end = new Date(lastDay.getTime() + dayMs);
   const start = input.from ? new Date(`${input.from}T00:00:00.000Z`) : new Date(end.getTime() - 30 * dayMs);
-  if (start >= end || end - start > 366 * dayMs) {
+  if (!Number.isFinite(end - start) || start >= end || end - start > 366 * dayMs) {
     throw new ApiError(400, "INVALID_RANGE", "Choose an ordered date range of up to 366 days.");
   }
   return { start, end };
@@ -140,6 +141,21 @@ export function analyticsHandlers(config) {
 
   return {
     async view(req, res) { return send(res, await summary(req.query)); },
+    async report(req, res) {
+      const period = range(req.query);
+      const [sales, activity] = await Promise.all([summary(req.query), activityReport(period)]);
+      return send(res, { ...sales, activity });
+    },
+    async acquisition(req, res) {
+      const { daily } = await activityReport(range(req.query));
+      const rows = daily.map(day => [day.date, day.visits, day.views, day.registrations, day.buyers,
+        day.registrations ? (100 * day.buyers / day.registrations).toFixed(2) : "",
+        day.browserErrors, day.apiErrors].map(escapeCsvCell).join(","));
+      return res.attachment("purecap-acquisition.csv").type("text/csv").send([
+        "date_utc,visit_starts,page_views,verified_registrations,new_buyers_by_range_end,conversion_percent,browser_errors,api_5xx",
+        ...rows,
+      ].join("\r\n"));
+    },
     async export(req, res) {
       const report = await summary(req.query);
       const header = ["date_utc", "paid_orders", "gross_collected_paise", "refunded_paise", "net_revenue_paise"].join(",");

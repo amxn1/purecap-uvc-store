@@ -5,9 +5,10 @@ import express, { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 import { z } from "zod";
-import { accountRouter, customerAuth, ensureBootstrapSuperAdmin, permit, requireRole, staffAuth } from "./auth.js";
+import { accountRouter, customerAuth, ensureBootstrapSuperAdmin, permit, requireOrigin, requireRole, staffAuth } from "./auth.js";
 import { adminCrudHandlers } from "./admin-crud.js";
 import { analyticsHandlers } from "./analytics.js";
+import { countApiFailures, listFeedback, recordTraffic, submitFeedback } from "./insights.js";
 import { catalogHandlers } from "./catalog.js";
 import { getConfig } from "./config.js";
 import { customerCommerce } from "./customer.js";
@@ -55,7 +56,9 @@ function adminRouter(config) {
     ? next(new ApiError(403, "FORBIDDEN", "Staff access is required."))
     : next());
   router.get("/dashboard", permit("dashboard:read"), analytics.view);
-  router.get("/analytics", permit("analytics:read"), analytics.view);
+  router.get("/analytics", permit("analytics:read"), analytics.report);
+  router.get("/analytics/acquisition", permit("analytics:export"), analytics.acquisition);
+  router.get("/feedback", permit("feedback:read"), listFeedback);
   router.get("/analytics/export", permit("analytics:export"), analytics.export);
   router.get("/orders", permit("orders:read"), orders.adminOrders);
   router.get("/orders/:id", permit("orders:read"), validatePathParams, orders.adminOrder);
@@ -122,7 +125,7 @@ export function createApp(config = getConfig()) {
     credentials: true
   }));
   // Reject excessive traffic before parsing or connecting to MongoDB.
-  app.use("/api", makeLimiter(600, 60_000));
+  app.use("/api", makeLimiter(600, 60_000), countApiFailures);
   app.use(express.json({
     limit: "64kb",
     inflate: false,
@@ -178,6 +181,8 @@ export function createApp(config = getConfig()) {
   const trackingLimiter = makeLimiter(30);
   const newsletterLimiter = makeLimiter(20);
   router.get("/products", catalog.products);
+  router.post("/traffic", makeLimiter(120, 60_000), requireOrigin(config), recordTraffic);
+  router.post("/account/feedback", makeLimiter(10), customer, submitFeedback);
   router.get("/products/:slug", catalog.product);
   router.get("/products/:slug/reviews", catalog.reviews);
   router.get("/content/home", catalog.home);

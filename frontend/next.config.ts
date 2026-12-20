@@ -37,6 +37,21 @@ const nextConfig: NextConfig = {
         source: "/(.*)",
         headers: securityHeaders,
       },
+      // Keep the optional Google tag out of storefront, account and payment documents.
+      {
+        source: "/metrics.html",
+        headers: [
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Content-Security-Policy", value: [
+            "default-src 'none'", "frame-ancestors 'self'", "base-uri 'none'",
+            "script-src 'self' https://www.googletagmanager.com",
+            "connect-src https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com",
+            "img-src https://*.google-analytics.com https://*.googletagmanager.com",
+          ].join("; ") },
+        ],
+      },
       {
         source: "/:section(account|admin|vendor|track|checkout|reset-password|unsubscribe|login|signup|forgot-password)/:path*",
         headers: [

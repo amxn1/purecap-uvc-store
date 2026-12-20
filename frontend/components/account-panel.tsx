@@ -3,20 +3,20 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, Heart, LogOut, MapPin, Package, Pencil, Plus, UserRound } from "lucide-react";
+import { ArrowLeft, ArrowRight, Heart, LogOut, MapPin, MessageSquare, Package, Pencil, Plus, UserRound } from "lucide-react";
 import { api, errorMessage, post } from "@/lib/api";
 import { useResource } from "@/lib/resource";
 import { OrderSummary, OrderTable, type Order } from "./order-details";
 import { useStore, type Session } from "./store-state";
 
-export const accountSections = ["orders", "addresses", "wishlist", "profile"] as const;
+export const accountSections = ["orders", "addresses", "wishlist", "profile", "feedback"] as const;
 type Section = typeof accountSections[number];
 type Address = { id: string; name: string; phone: string; line1: string; line2?: string; city: string; state: string; pincode: string };
 type Wish = { variantId: string; slug: string; title: string; color: string };
 type Profile = Session["user"];
 
-const headings: Record<Section, string> = { orders: "Orders", addresses: "Saved addresses", wishlist: "Wishlist", profile: "Profile" };
-const sectionIcons = { orders: Package, addresses: MapPin, wishlist: Heart, profile: UserRound };
+const headings: Record<Section, string> = { orders: "Orders", addresses: "Saved addresses", wishlist: "Wishlist", profile: "Profile", feedback: "Feedback" };
+const sectionIcons = { orders: Package, addresses: MapPin, wishlist: Heart, profile: UserRound, feedback: MessageSquare };
 
 function addressPayload(form: HTMLFormElement, includeEmptyLine2 = false) {
   const fields = new FormData(form);
@@ -44,7 +44,7 @@ export function AccountPanel({ section = "orders", orderId }: { section?: Sectio
     : section === "profile"
       ? "/account"
       : `/account/${section}`;
-  const result = useResource<Order[] | Order | Address[] | Wish[] | Profile>(customer ? path : null, customer?.accessToken, revision);
+  const result = useResource<Order[] | Order | Address[] | Wish[] | Profile>(customer && section !== "feedback" ? path : null, customer?.accessToken, revision);
 
   async function logout() {
     setMessage("");
@@ -136,6 +136,25 @@ export function AccountPanel({ section = "orders", orderId }: { section?: Sectio
         {result.loading && <p role="status">Loading…</p>}
         {result.error && <p className="notice" role="status">{result.error}</p>}
         {message && <p className="notice" role="status">{message}</p>}
+        {section === "feedback" && <form className="stack-form" onSubmit={async event => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          const fields = new FormData(form);
+          if (await change("POST", "/account/feedback", {
+            rating: Number(fields.get("rating")), comment: fields.get("comment"),
+          }, "Thanks for sharing your feedback.")) form.reset();
+        }}>
+          <p>How was your experience with PureCap? Only authorised staff can read your comments.</p>
+          <label>Rating<select required name="rating" defaultValue="">
+            <option value="" disabled>Choose a rating</option>
+            {["Poor", "Fair", "Okay", "Good", "Excellent"].map((label, i) =>
+              <option key={label} value={i + 1}>{i + 1} · {label}</option>)}
+          </select></label>
+          <label>What worked well or could be better?
+            <textarea required name="comment" rows={4} maxLength={1000} placeholder="Please leave out payment and contact details." />
+          </label>
+          <button className="button" disabled={working}>{working ? "Sending…" : "Send feedback"}</button>
+        </form>}
         {section === "orders" && Array.isArray(result.data) && <OrderTable orders={result.data as Order[]} basePath="/account/orders" />}
         {section === "orders" && orderId && result.data && !Array.isArray(result.data) && <OrderSummary order={result.data as Order} />}
         {section === "addresses" && <>

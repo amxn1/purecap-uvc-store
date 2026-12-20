@@ -98,6 +98,12 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
     }));
     assert.equal(verified.status, 200);
     const session = (await verified.json()).data;
+    assert.equal(session.registered, true);
+    const feedback = { rating: 4, comment: "  The size guide helped.  " };
+    const buyer = { Authorization: `Bearer ${session.accessToken}` };
+    assert.equal((await apiFetch("/account/feedback", jsonReq("POST", feedback))).status, 401);
+    assert.equal((await apiFetch("/account/feedback", jsonReq("POST", { ...feedback, rating: 6 }, buyer))).status, 400);
+    assert.equal((await apiFetch("/account/feedback", jsonReq("POST", feedback, buyer))).status, 201);
     assert.ok(session.accessToken);
     const cookie1 = extractCookie(verified, "customer_refresh");
     assert.ok(cookie1.startsWith("customer_refresh="));
@@ -145,6 +151,34 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
   const adminToken = (await adminLogin.json()).data.accessToken;
   const adminHeaders = { Authorization: `Bearer ${adminToken}` };
 
+  await t.test("private feedback, anonymous traffic and verified customer reports", async () => {
+    const headers = { Origin: "http://localhost:3000" };
+    const count = data => apiFetch("/traffic", jsonReq("POST", data, headers));
+    const view = { event: "view", page: "shop", visit: true };
+    assert.equal((await count({ ...view, email: "no@example.test" })).status, 400);
+    assert.equal((await count({ ...view, page: "/track/secret" })).status, 400);
+    assert.equal((await count({ event: "purchase", page: "checkout" })).status, 400);
+    assert.equal((await count(view)).status, 204);
+    assert.equal((await count({ ...view, visit: false })).status, 204);
+    assert.equal((await count({ event: "browserError", page: "cart" })).status, 204);
+    const inbox = await (await apiFetch("/admin/feedback", { headers: adminHeaders })).json();
+    assert.equal(inbox.data[0].comment, "The size guide helped.");
+    assert.equal(inbox.data[0].rating, 4);
+    assert.ok(!("email" in inbox.data[0]));
+    const { data } = await (await apiFetch("/admin/analytics", { headers: adminHeaders })).json();
+    assert.equal(data.activity.daily.length, 30);
+    assert.equal(data.activity.pageViews.shop, 2);
+    const total = key => data.activity.daily.reduce((n, row) => n + row[key], 0);
+    assert.equal(total("visits"), 1);
+    assert.equal(total("browserErrors"), 1);
+    assert.equal(total("registrations"), 1);
+    assert.equal(total("buyers"), 0);
+    const csv = await apiFetch("/admin/analytics/acquisition", { headers: adminHeaders });
+    assert.equal(csv.status, 200);
+    assert.equal((await csv.text()).split("\r\n").length, 31);
+    assert.equal((await apiFetch("/admin/analytics/acquisition?from=2025-12-31&to=2025-01-01", { headers: adminHeaders })).status, 400);
+  });
+
   let productId;
   let primaryVariantId;
   let secondaryVariantId;
@@ -165,6 +199,9 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
       password: "OpsPassword123!",
     }));
     const opsToken = (await opsLogin.json()).data.accessToken;
+    for (const path of ["/admin/analytics", "/admin/analytics/acquisition", "/admin/feedback"]) {
+      assert.equal((await apiFetch(path, { headers: { Authorization: `Bearer ${opsToken}` } })).status, 403);
+    }
 
     assert.equal((await apiFetch("/admin/products", { headers: { Authorization: `Bearer ${opsToken}` } })).status, 200);
     assert.equal((await apiFetch("/admin/products", jsonReq("POST", { title: "Blocked", pricePaise: 1000 }, {
@@ -316,6 +353,7 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
       otp: capturedOtps.at(-1),
     }));
     const buyerSession = (await verify.json()).data;
+    assert.equal(buyerSession.registered, undefined);
     const buyerHeaders = { Authorization: `Bearer ${buyerSession.accessToken}` };
 
     // Cart PUT + merge caps excess stock
@@ -462,6 +500,7 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
     assert.ok(auditData.data.length >= 5);
     const analyticsData = await (await apiFetch("/admin/analytics", { headers: adminHeaders })).json();
     assert.equal(analyticsData.data.paidOrders, 1);
+    assert.equal(analyticsData.data.activity.daily.reduce((n, day) => n + day.buyers, 0), 1);
     assert.equal(analyticsData.data.revenuePaise, 299900);
     const csvRes = await apiFetch("/admin/analytics/export", { headers: adminHeaders });
     assert.equal(csvRes.status, 200);

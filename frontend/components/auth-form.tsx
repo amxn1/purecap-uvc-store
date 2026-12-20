@@ -6,6 +6,7 @@ import { useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, Eye, EyeOff, KeyRound, MailCheck, ShieldCheck, UserRound } from "lucide-react";
 import { errorMessage, post } from "@/lib/api";
 import { useStore, type Session } from "./store-state";
+import { trackRegistration } from "@/lib/measurement";
 
 export type AuthMode = "login" | "signup" | "forgot-password" | "reset-password" | "staff" | "vendor";
 const labels: Record<AuthMode, [string, string]> = {
@@ -36,7 +37,8 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
     setBusy(true);
     try {
       if (challengeId) {
-        const { data: session } = await post<Session>("/auth/verify-otp", { challengeId, otp: data.get("otp") });
+        const { data: session } = await post<Session & { registered?: boolean }>("/auth/verify-otp", { challengeId, otp: data.get("otp") });
+        if (session.registered) trackRegistration();
         setSession("customer", session);
         router.push("/account");
       } else if (mode === "staff" || mode === "vendor") {

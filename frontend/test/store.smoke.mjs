@@ -21,6 +21,8 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
     windowsHide: true, stdio: "inherit",
     env: {
       ...process.env, NEXT_TELEMETRY_DISABLED: "1", NEXT_PUBLIC_API_BASE_URL: apiUrl,
+      NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION: "purecap-smoke-verification",
+      NEXT_PUBLIC_GA_MEASUREMENT_ID: "",
       NEXT_PUBLIC_SITE_URL: site, BACKEND_API_URL: apiUrl, NEXT_PUBLIC_DEMO_CATALOG: "false",
     },
   });
@@ -39,6 +41,7 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
   }
   const paths = ["/", "/shop", "/products/purecap-one", "/cart", "/checkout", "/account", "/admin/login",
     "/vendor", "/track", "/help", "/login", "/signup", "/about", "/contact", "/how-it-works", "/care",
+    "/admin/analytics", "/account/feedback", "/admin/feedback", "/metrics.html",
     "/shipping-returns", "/privacy", "/unsubscribe", "/sitemap.xml", "/manifest.webmanifest", "/sw.js"];
   for (const path of paths) {
     const response = await fetch(site + path);
@@ -52,6 +55,12 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
       assert.equal(response.headers.has("x-powered-by"), false);
     }
     const text = await response.text();
+    if (path === "/") assert.match(text, /name="google-site-verification" content="purecap-smoke-verification"/);
+    if (path === "/metrics.html") {
+      assert.equal(response.headers.get("x-frame-options"), "SAMEORIGIN");
+      assert.match(response.headers.get("content-security-policy"), /frame-ancestors 'self'/);
+      assert.doesNotMatch(response.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+    }
     if (path === "/shop") {
       assert.match(text, /\/images\/avocado-care\.webp/);
       assert.match(text, /aria-label="Bottle capacity"/);

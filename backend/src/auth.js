@@ -177,19 +177,20 @@ function refreshCookie(config, audience) {
   } };
 }
 
-function sessionResponse(config, res, user, audience, session, refresh) {
+function sessionResponse(config, res, user, audience, session, refresh, registered = false) {
   const cookie = refreshCookie(config, audience);
   res.cookie(cookie.name, refresh, { ...cookie.options, expires: session.expiresAt });
-  return send(res, { accessToken: accessToken(config, user, audience, session._id), user: accountView(user) });
+  return send(res, { accessToken: accessToken(config, user, audience, session._id), user: accountView(user),
+    ...(registered ? { registered: true } : {}) });
 }
 
-async function startSession(config, res, user, audience) {
+async function startSession(config, res, user, audience, registered = false) {
   const sessionId = new mongoose.Types.ObjectId();
   const expiresAt = new Date(Date.now() + refreshMs);
   const refresh = refreshToken(config, user._id, audience, sessionId, expiresAt);
   const session = await RefreshSession.create({ _id: sessionId, userId: user._id, audience,
     tokenHash: tokenHash(refresh), familyId: randomUUID(), expiresAt });
-  return sessionResponse(config, res, user, audience, session, refresh);
+  return sessionResponse(config, res, user, audience, session, refresh, registered);
 }
 
 function activeSession(payload, audience) {
@@ -345,7 +346,7 @@ export function customerAuth(config) {
     assertAuthReady(config);
     const challenge = await consume(config, input.challengeId, input.otp, ["signup", "login"]);
     const identity = { _id: challenge.userId, accountType: "customer", blockedAt: null };
-    await User.updateOne({ ...identity, verifiedAt: null }, { $set: { verifiedAt: new Date() } });
+    const verification = await User.updateOne({ ...identity, verifiedAt: null }, { $set: { verifiedAt: new Date() } });
     const user = await activeUser(challenge.userId, "customer");
     if (challenge.purpose === "signup" && user.marketingOptIn) {
       await NewsletterSubscriber.findOneAndUpdate(
@@ -362,7 +363,7 @@ export function customerAuth(config) {
         { upsert: true },
       );
     }
-    return startSession(config, res, user, "customer");
+    return startSession(config, res, user, "customer", verification.modifiedCount === 1);
   });
   router.post("/resend-otp", limit, async (req, res) => {
     const { challengeId } = resendSchema.parse(req.body);

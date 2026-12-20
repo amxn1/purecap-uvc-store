@@ -5,6 +5,6 @@ export const metadata = { title: "Your account", robots: { index: false, follow:
 
 export default async function AccountSection({ params }: { params: Promise<{ section: string }> }) {
   const { section } = await params;
-  if (section !== "orders" && section !== "addresses" && section !== "wishlist" && section !== "profile") notFound();
+  if (section !== "orders" && section !== "addresses" && section !== "wishlist" && section !== "profile" && section !== "feedback") notFound();
   return <AccountPanel section={section} />;
 }

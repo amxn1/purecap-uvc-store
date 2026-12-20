@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight, CheckCircle2, ChevronRight, Clock, LockKeyhole, 
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { api, errorMessage, post } from "@/lib/api";
 import { checkoutResult } from "@/lib/order-status";
+import { trackOrder } from "@/lib/measurement";
 import { money } from "@/lib/catalog";
 import { editions, finishFruit, FloatingFruit } from "./studio-fruit";
 import { Wordmark } from "./shell";
@@ -272,6 +273,11 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
         ...request, idempotencyKey: idempotencyRef.current.key,
       }, customer?.accessToken);
 
+      const measure = (event: "begin_checkout" | "purchase") => {
+        if (!session.keyId.startsWith("rzp_test_")) {
+          trackOrder(event, session.orderId, session.currency, session.amountPaise, quote.shippingPaise, cart);
+        }
+      };
       const rzp = new window.Razorpay({
         key: session.keyId,
         amount: session.amountPaise,
@@ -295,7 +301,10 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
               razorpayPaymentId: rzpResponse.razorpay_payment_id,
               razorpaySignature: rzpResponse.razorpay_signature,
             });
-            if (checkoutResult(verified).paid) clearCart();
+            if (checkoutResult(verified).paid) {
+              measure("purchase");
+              clearCart();
+            }
             setConfirmed(verified);
             setPayMessage("");
           } catch (verifyErr) {
@@ -312,6 +321,7 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
         setPayMessage(failed?.error?.description || "Payment failed. You can retry with another payment method.");
       });
       rzp.open();
+      measure("begin_checkout");
     } catch (error) {
       setPayMessage(errorMessage(error));
       setPaying(false);

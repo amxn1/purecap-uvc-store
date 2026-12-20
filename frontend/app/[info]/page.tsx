@@ -87,6 +87,8 @@ const articles: Record<string, Article> = {
     title: "Privacy",
     description: "How PureCap handles guest carts, authenticated accounts, Razorpay checkout data, and product updates.",
     sections: [
+      ["Optional analytics", "If you agree, we count page views, visits and browser errors by page type. Where enabled, Google Analytics uses cookies to measure browsing, verified sign-ups and purchases. Change your choice above at any time. Declining has no effect on shopping."],
+      ["Store reports and feedback", "We use account verification dates and order records to measure registrations and purchases. We count server errors separately. Your feedback is private to authorised staff and is kept for up to 180 days. Please leave out payment and contact details."],
       ["Cart, orders, and accounts", "Guest shopping carts stay locally in your browser until checkout. Authenticated accounts store only your profile, saved shipping addresses, wishlist, and order history on encrypted connections with HttpOnly refresh cookies."],
       ["Payments & product updates", "Payments are processed securely via Razorpay; PureCap never stores raw card or UPI PIN credentials. Marketing updates are strictly opt-in, and you can withdraw consent anytime via email preferences."],
     ],

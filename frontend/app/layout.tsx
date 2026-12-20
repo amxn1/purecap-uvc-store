@@ -10,6 +10,7 @@ import "./account-polish.css";
 import "./product-showcase.css";
 import "./bottle-hero.css";
 import "./purchase.css";
+import "./insights.css";
 
 const site = process.env.NEXT_PUBLIC_SITE_URL ?? "https://purecap.cv";
 
@@ -29,6 +30,7 @@ export const metadata: Metadata = {
     "insulated bottle with removable gasket",
   ],
   metadataBase: new URL(site),
+  verification: { google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION?.trim() || undefined },
   manifest: "/manifest.webmanifest",
   openGraph: {
     type: "website",

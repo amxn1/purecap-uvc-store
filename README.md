@@ -93,6 +93,24 @@ npm --prefix frontend run build
 
 Backend tests use an isolated MongoDB replica set and a simulated Razorpay client. The first run may download a MongoDB binary. The smoke suite builds and starts Next.js with a temporary local demo API, checks storefront and Markdown responses, and stops both services. Run the regular build with your intended API available before starting or deploying the frontend.
 
+## Store analytics and feedback
+
+Open `/admin/analytics` with `analytics:read`. Choose the UTC date range and click **Apply dates** before exporting. The default is the last 30 days including today. Both CSV downloads require `analytics:export`. The daily report includes days without activity and supports up to 366 days.
+
+- Registrations use the first customer email verification time. Conversion is the share of those customers who paid at least once between verification and the end of the range. A later refund does not erase an earlier conversion. Guest orders contribute to sales separately. Development fixture orders are excluded. Keep test payments in a separate database.
+- Storefront visits and browser errors require opt-in. Customers can change their choice at `/privacy`. A visit starts on a tracked page in a new tab or after 30 minutes of inactivity. Visits are estimates. A browser can block or repeat an event. Only aggregate counts by UTC date and page group are saved for 400 days. One page view can report at most one uncaught error. API 5xx counts are best effort while MongoDB is available.
+- Signed-in customers can submit a rating and comment at `/account/feedback`. Staff with `feedback:read` can see the 50 most recent submissions at `/admin/feedback`. The feedback collection stores no customer identifier. Its TTL index expires entries after 180 days. Ensure MongoDB has created the indexes on DailyMetric, StoreFeedback and User.
+
+### Optional Google setup
+
+Set the public GA4 web stream ID in `NEXT_PUBLIC_GA_MEASUREMENT_ID` and the Search Console HTML tag's content value in `NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION` before building the frontend. Leave them empty to keep both integrations off. Never put private keys or service account credentials in public environment variables.
+
+After deployment, verify the URL-prefix property for `https://purecap.cv/` using the [HTML tag method](https://support.google.com/webmasters/answer/9008080) and submit `https://purecap.cv/sitemap.xml`. In GA4, disable automatic page history measurement and check Realtime after opting in. The site sends grouped page views and [recommended events](https://developers.google.com/analytics/devguides/collection/ga4/reference/events) for first verification, checkout opening and verified payment. Test-mode Razorpay sessions skip both commerce events. Browser-only purchase events can miss webhook-only completions. Use the database report to reconcile payments.
+
+### Availability checks
+
+The GitHub Actions workflow **PureCap availability** checks the homepage and `/api/health/ready` twice an hour when enabled on the default branch. It also supports manual runs. Three failed attempts fail the job. Review the run history for downtime and enable GitHub Actions failure notifications for the account responsible for the store. No third-party alert recipient is configured.
+
 ## Deployment
 
 - For split hosting, use `frontend/` on Vercel and `backend/` on Render. Set `NEXT_PUBLIC_API_BASE_URL` to the API URL including `/api`, `NEXT_PUBLIC_SITE_URL` to the storefront origin and `FRONTEND_ORIGIN` to the allowed storefront origin. Use same-site domains or a same-origin proxy for cookies.
