@@ -2,7 +2,7 @@ import type { MetadataRoute } from "next";
 import { listProducts } from "@/lib/catalog";
 
 const staticRoutes = [
-  { path: "", changeFrequency: "daily" as const, priority: 1.0 },
+  { path: "/", changeFrequency: "daily" as const, priority: 1.0 },
   { path: "/shop", changeFrequency: "daily" as const, priority: 0.9 },
   { path: "/how-it-works", changeFrequency: "monthly" as const, priority: 0.8 },
   { path: "/about", changeFrequency: "monthly" as const, priority: 0.7 },
@@ -14,14 +14,13 @@ const staticRoutes = [
 ];
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const base = process.env.NEXT_PUBLIC_SITE_URL ?? "https://purecap.cv";
+  const base = new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://purecap.cv").origin;
   const { data } = await listProducts();
-  const now = new Date();
+  // No authoritative edit dates are available. A crawl is not a content change.
   const productRoutes = data
     .filter((item) => !item.isDemo)
     .map(({ slug }) => ({
       url: `${base}/products/${slug}`,
-      lastModified: now,
       changeFrequency: "weekly" as const,
       priority: 0.85,
     }));
@@ -29,7 +28,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   return [
     ...staticRoutes.map(({ path, changeFrequency, priority }) => ({
       url: `${base}${path}`,
-      lastModified: now,
       changeFrequency,
       priority,
     })),

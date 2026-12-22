@@ -9,15 +9,19 @@
     if (!["page_view", "sign_up", "begin_checkout", "purchase"].includes(data.event)) return;
     if (!tag) {
       tag = data.id;
-      gtag("js", new Date());
-      gtag("config", tag, {
+      // Apply defaults before the script initializes its container. Otherwise
+      // it can emit a page view for this iframe before processing config.
+      const defaults = {
         send_page_view: false, allow_google_signals: false, allow_ad_personalization_signals: false,
         page_referrer: "", page_location: location.origin + "/", page_title: "PureCap",
-      });
+      };
+      gtag("set", defaults);
+      gtag("js", new Date());
+      gtag("config", tag, defaults);
       const script = document.createElement("script");
       script.src = "https://www.googletagmanager.com/gtag/js?id=" + tag;
       document.head.append(script);
     }
-    if (data.id === tag) gtag("event", data.event, data.params);
+    if (data.id === tag) gtag("event", data.event, { ...data.params, send_to: tag });
   });
 })();

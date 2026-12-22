@@ -22,6 +22,14 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
       assert.equal(response.headers.has("x-powered-by"), false);
     }
     const text = await response.text();
+    if (path === "/sitemap.xml") {
+      assert.match(response.headers.get("content-type"), /application\/xml/);
+      const urls = Array.from(text.matchAll(/<loc>([^<]+)<\/loc>/g), match => match[1]);
+      assert.ok(urls.includes(site + "/") && urls.includes(site + "/shop"));
+      assert.ok(urls.every(url => url.startsWith(site + "/") && !url.includes("?")));
+      assert.equal(new Set(urls).size, urls.length);
+      assert.doesNotMatch(text, /<lastmod>|\/(admin|vendor|checkout|account|login|reset-password)\b/);
+    }
       if (path === "/reset-password") {
         assert.match(text, /Request a new reset link/);
         assert.doesNotMatch(text, /name="password"/);

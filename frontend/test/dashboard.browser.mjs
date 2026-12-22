@@ -140,9 +140,11 @@ test("dashboard browser checks on a disposable store", { timeout: 360000 }, asyn
     await allow.click();
     await loaded;
     const events = await frame.evaluate(node => node.contentWindow.dataLayer.map(entry => Array.from(entry)));
+    assert.equal(events[0][0], "set");
+    assert.equal(events[0][1].send_page_view, false);
     assert.equal(events.find(([name]) => name === "config")[2].send_page_view, false);
     assert.deepEqual(events.filter(([name]) => name === "event"), [
-      ["event", "page_view", { page_title: "info", page_location: site + "/info", page_referrer: "" }],
+      ["event", "page_view", { page_title: "info", page_location: site + "/info", page_referrer: "", send_to: "G-TEST1234" }],
     ]);
     await context.addCookies(["_ga", "_ga_TEST1234", "unrelated"].map(name => ({ name, url: site, value: "test" })));
     await page.getByRole("button", { name: "Turn off" }).click();
