@@ -37,6 +37,16 @@ export function stopMeasurement() {
   pending = [];
   loaded = false;
   try { sessionStorage.removeItem(visitKey); } catch { /* storage is unavailable */ }
+  if (hasGoogleTag && id && choice() === "no") {
+    // Remove only GA's visitor cookie and the configured stream's session cookie.
+    try {
+      for (const name of ["_ga", "_ga_" + id.slice(2)]) {
+        const expired = name + "=; Max-Age=0; Path=/";
+        document.cookie = expired;
+        document.cookie = expired + "; Domain=" + location.hostname;
+      }
+    } catch { /* cookies may already be blocked */ }
+  }
 }
 
 function send(event: EventName, params: object) {

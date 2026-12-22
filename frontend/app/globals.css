@@ -284,6 +284,7 @@ textarea { resize: vertical; }
   .nav-icons { white-space: nowrap; }
 }
 
+body:has(.usage-choice:not(.usage-settings)) .pwa-mobile-bar { display: none; }
 .pwa-mobile-bar {
   position: fixed;
   left: 50%;
@@ -326,6 +327,7 @@ textarea { resize: vertical; }
 }
 
 .pwa-update-toast {
+  pointer-events: none;
   position: fixed;
   right: 18px;
   bottom: 18px;

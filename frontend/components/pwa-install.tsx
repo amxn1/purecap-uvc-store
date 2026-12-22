@@ -1,6 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
+import { pageGroup } from "@/lib/measurement";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, Download, Laptop, Monitor, RefreshCw, Share, Smartphone, Sparkles, X } from "lucide-react";
 
@@ -70,7 +71,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pathname = usePathname();
   const showFloatingMobileBar = !isInstalled && !mobileBannerDismissed && isMobileDevice &&
-    !["/", "/cart", "/checkout"].includes(pathname) && !pathname.startsWith("/admin");
+    ["shop", "info", "product"].includes(pageGroup(pathname) ?? "");
 
   useEffect(() => {
     const info = detectPlatform();
@@ -106,18 +107,17 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   // Register Service Worker and enable seamless automatic updates
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
-    let refreshing = false;
+    let noticeTimer: number | undefined;
     let activeRegistration: ServiceWorkerRegistration | undefined;
 
     const hadController = Boolean(navigator.serviceWorker.controller);
 
     const onControllerChange = () => {
-      if (!hadController || refreshing) return;
-      refreshing = true;
+      // Never reload a checkout, login or unsaved form on a background update.
+      if (!hadController) return;
       setUpdateNotice(true);
-      window.setTimeout(() => {
-        window.location.reload();
-      }, 900);
+      window.clearTimeout(noticeTimer);
+      noticeTimer = window.setTimeout(() => setUpdateNotice(false), 5000);
     };
 
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
@@ -152,6 +152,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
 
     return () => {
       window.clearInterval(interval);
+      window.clearTimeout(noticeTimer);
       document.removeEventListener("visibilitychange", checkForUpdates);
       navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
     };
@@ -183,15 +184,15 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   }, [modalOpen]);
 
   async function triggerNativeInstall() {
-    if (!deferredPrompt) return;
+    if (!deferredPrompt || installing) return;
+    // The browser consumes the prompt even when the user dismisses it.
+    setDeferredPrompt(null);
     setInstalling(true);
     setInstallFeedback("");
     try {
       await deferredPrompt.prompt();
       const choice = await deferredPrompt.userChoice;
       if (choice.outcome === "accepted") {
-        setIsInstalled(true);
-        setDeferredPrompt(null);
         setInstallFeedback("PureCap is being added to your device.");
       } else {
         setInstallFeedback("Installation dismissed. You can install anytime from this menu.");
@@ -203,18 +204,20 @@ export function PwaProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  async function copyCurrentUrl() {
+  async function copyInstallUrl() {
+    const home = window.location.origin + "/";
     try {
-      await navigator.clipboard.writeText(window.location.href);
+      await navigator.clipboard.writeText(home);
+      setInstallFeedback("");
       setCopiedUrl(true);
       window.setTimeout(() => setCopiedUrl(false), 2500);
     } catch {
-      setInstallFeedback("Copy the URL from your browser address bar to open it in Safari.");
+      setInstallFeedback(`Open ${home} in Safari to install PureCap.`);
     }
   }
 
   const nativeSupportedPlatform = selectedPlatform === "android" || selectedPlatform === "windows" || selectedPlatform === "mac";
-  const showNativeButton = Boolean(deferredPrompt && nativeSupportedPlatform);
+  const showNativeButton = Boolean((deferredPrompt || installing) && nativeSupportedPlatform);
 
   return (
     <PwaContext.Provider
@@ -255,7 +258,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       {updateNotice && (
         <div className="pwa-update-toast" role="status">
           <RefreshCw size={15} aria-hidden="true" />
-          <span>Updating PureCap to the latest version…</span>
+          <span>PureCap will use the latest version on your next reload.</span>
         </div>
       )}
 
@@ -320,7 +323,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
           <div className="pwa-platform-panel" role="tabpanel">
             {isInstalled ? (
               <p className="notice">
-                <Check size={17} aria-hidden="true" /> PureCap is already installed and running in app mode.
+                <Check size={17} aria-hidden="true" /> PureCap is installed on this device.
               </p>
             ) : (
               <>
@@ -375,11 +378,11 @@ export function PwaProvider({ children }: { children: ReactNode }) {
                   <div className="pwa-steps">
                     <h3>iPhone & iPad (iOS Safari)</h3>
                     <ol>
-                      <li>Open this page in <strong>Safari</strong> (iOS requires Safari to install web apps).</li>
-                      <li>Tap the <strong>Share</strong> button <Share size={14} style={{ verticalAlign: "-2px" }} aria-hidden="true" /> at the bottom of the screen.</li>
-                      <li>Scroll down and tap <strong>Add to Home Screen</strong>, then tap <strong>Add</strong>.</li>
+                      <li>Open the PureCap homepage in <strong>Safari</strong>.</li>
+                      <li>Tap <strong>Share</strong> <Share size={14} style={{ verticalAlign: "-2px" }} aria-hidden="true" /> in the toolbar or menu.</li>
+                      <li>Choose <strong>Add to Home Screen</strong>. Enable <strong>Open as Web App</strong> if shown, then tap <strong>Add</strong>.</li>
                     </ol>
-                    <button type="button" className="button secondary small" onClick={copyCurrentUrl}>
+                    <button type="button" className="button secondary small" onClick={copyInstallUrl}>
                       {copiedUrl ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
                       {copiedUrl ? "Link copied for Safari" : "Copy URL to open in Safari"}
                     </button>

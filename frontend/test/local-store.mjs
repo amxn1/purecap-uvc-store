@@ -20,7 +20,7 @@ export async function startStore(t, config) {
     env: {
       ...process.env, NEXT_TELEMETRY_DISABLED: "1", NEXT_PUBLIC_API_BASE_URL: apiUrl,
       NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION: "purecap-smoke-verification",
-      NEXT_PUBLIC_GA_MEASUREMENT_ID: "",
+      NEXT_PUBLIC_GA_MEASUREMENT_ID: "G-TEST1234",
       NEXT_PUBLIC_SITE_URL: site, BACKEND_API_URL: apiUrl, NEXT_PUBLIC_DEMO_CATALOG: "false",
     },
   });

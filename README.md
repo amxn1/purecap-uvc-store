@@ -96,7 +96,9 @@ npm --prefix frontend run test:dashboards
 npm --prefix frontend run build
 ```
 
-The dashboard suite launches installed Chrome against a local production build and a temporary MongoDB replica set. It checks customer, vendor, restricted staff and super admin access, including refresh, sign-out, feedback, stock reporting and CSV export. It also checks the homepage controls, install assets and offline fallback. Set `BROWSER_CHANNEL=msedge` for installed Microsoft Edge. Run the build-based suites sequentially because they share the Next.js output directory.
+The dashboard suite launches installed Chrome against a local production build and a temporary MongoDB replica set. It checks customer, vendor, restricted staff and super admin access, including refresh, sign-out, feedback, stock reporting and CSV export. It also checks the homepage, consent with a stub Google tag, mobile install instructions, cache exclusions and offline fallback. Set `BROWSER_CHANNEL=msedge` for installed Microsoft Edge. Run the build-based suites sequentially because they share the Next.js output directory.
+
+For iPhone emulation with WebKit, run `node frontend/node_modules/playwright-core/cli.js install webkit` once, then set `TEST_WEBKIT=1` for the dashboard suite. Otherwise both device profiles use the selected Chromium browser. On physical devices, open the shop in Safari on iPhone and Chrome on Android. Choose analytics preferences, open the install guide, install the app, launch from the home screen and check that the install banner disappears. Verify that private screens are unavailable offline, then reconnect before checking the cart.
 
 Run `npm --prefix frontend run test:speed` to measure the deployed homepage or pass a local URL after `--`. Each width gets three fresh browser contexts without a service worker. Compare median transfer sizes and paint times on the same machine. These short lab runs do not measure field percentiles.
 

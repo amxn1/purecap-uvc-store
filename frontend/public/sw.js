@@ -1,4 +1,4 @@
-const CACHE_VERSION = "purecap-pwa-v2";
+const CACHE_VERSION = "purecap-pwa-v3";
 const PRECACHE_URLS = [
   "/icons/icon-192.png",
   "/icons/icon-512.png",
@@ -9,7 +9,10 @@ const PRECACHE_URLS = [
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_VERSION)
-      .then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {}))
+      .then((cache) => Promise.allSettled(PRECACHE_URLS.map(async (path) => {
+        const response = await fetch(path);
+        if (cacheable(response)) await cache.put(path, response);
+      })))
       .then(() => self.skipWaiting()),
   );
 });
@@ -28,6 +31,11 @@ self.addEventListener("message", (event) => {
   }
 });
 
+function cacheable(response) {
+  return response.status === 200 && !response.redirected &&
+    !/private|no-store/i.test(response.headers.get("Cache-Control") || "");
+}
+
 function isStaticAsset(pathname) {
   return (
     pathname.startsWith("/_next/static/") ||
@@ -43,7 +51,9 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/")) return;
+  if (url.pathname.startsWith("/api/") || request.headers.has("Authorization") || request.headers.has("Range")) return;
+  // Only allow Vercel's deployment identifier on versioned build files.
+  if (url.search && !(url.pathname.startsWith("/_next/static/") && /^\?dpl=dpl_[\w-]+$/.test(url.search))) return;
 
   if (isStaticAsset(url.pathname)) {
     event.respondWith(
@@ -53,12 +63,12 @@ self.addEventListener("fetch", (event) => {
         if (cached && url.pathname.startsWith("/_next/static/")) return cached;
         const networkFetch = fetch(request)
           .then((response) => {
-            if (response.ok) {
+            if (cacheable(response)) {
               cache.put(request, response.clone()).catch(() => {});
             }
             return response;
           })
-          .catch(() => cached);
+          .catch(() => cached || Response.error());
         return cached || networkFetch;
       }),
     );
@@ -75,14 +85,14 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.ok && !response.redirected && !/private|no-store/i.test(response.headers.get("Cache-Control") || "")) {
+          if (cacheable(response)) {
             const copy = response.clone();
             caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy)).catch(() => {});
           }
           return response;
         })
         .catch(async () => {
-          const cached = await caches.match(request);
+          const cached = await caches.match(request, { cacheName: CACHE_VERSION });
           if (cached) return cached;
           return new Response(
             `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PureCap · Offline</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#eef3f0;color:#172a22;font-family:system-ui,sans-serif;padding:24px;text-align:center}.card{max-width:420px;background:#fff;padding:28px;border-radius:20px;box-shadow:0 12px 32px rgba(21,43,35,.08)}a{display:inline-block;margin-top:16px;padding:10px 20px;border-radius:999px;background:#1f3c2f;color:#fff;text-decoration:none;font-weight:600}</style></head><body><div class="card"><h1>You're offline</h1><p>PureCap needs an internet connection to refresh live inventory and pricing. Reconnect and try again.</p><a href="/">Retry</a></div></body></html>`,

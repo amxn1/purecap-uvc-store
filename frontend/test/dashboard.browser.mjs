@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { chromium } from "playwright-core";
+import { chromium, devices, webkit } from "playwright-core";
 import { getConfig } from "../../backend/src/config.js";
 import { Inventory, Product, User, Variant } from "../../backend/src/models/index.js";
 import { startStore } from "./local-store.mjs";
@@ -118,6 +118,80 @@ test("dashboard browser checks on a disposable store", { timeout: 360000 }, asyn
     assert.deepEqual(errors, []);
   });
 
+  await t.test("Google tag needs consent, omits query strings and stops on opt-out", async t => {
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    const tags = [];
+    await context.route("**/*", route => {
+      const url = new URL(route.request().url());
+      if ([site, new URL(apiUrl).origin].includes(url.origin)) return route.continue();
+      if (url.hostname !== "www.googletagmanager.com") return route.abort();
+      tags.push(url.href);
+      return route.fulfill({ contentType: "application/javascript", body: "/* local tag stub */" });
+    });
+    await page.goto(site + "/privacy?source=private-example");
+    const allow = page.getByRole("button", { name: "Allow analytics" });
+    await allow.waitFor();
+    const frame = page.locator('iframe[title="Optional analytics"]');
+    assert.equal(await frame.count(), 0);
+    assert.deepEqual(tags, []);
+    const loaded = page.waitForRequest("https://www.googletagmanager.com/gtag/js?id=G-TEST1234");
+    await allow.click();
+    await loaded;
+    const events = await frame.evaluate(node => node.contentWindow.dataLayer.map(entry => Array.from(entry)));
+    assert.equal(events.find(([name]) => name === "config")[2].send_page_view, false);
+    assert.deepEqual(events.filter(([name]) => name === "event"), [
+      ["event", "page_view", { page_title: "info", page_location: site + "/info", page_referrer: "" }],
+    ]);
+    await context.addCookies(["_ga", "_ga_TEST1234", "unrelated"].map(name => ({ name, url: site, value: "test" })));
+    await page.getByRole("button", { name: "Turn off" }).click();
+    await frame.waitFor({ state: "detached" });
+    const names = (await context.cookies(site)).map(cookie => cookie.name);
+    assert.ok(names.includes("unrelated") && !names.includes("_ga") && !names.includes("_ga_TEST1234"));
+    await page.reload();
+    await page.getByText("Analytics off", { exact: true }).waitFor();
+    assert.equal(await frame.count(), 0);
+    assert.equal(tags.length, 1);
+  });
+
+  for (const device of ["Pixel 5", "iPhone 13"]) await t.test(device + " install guidance", async t => {
+    const ios = device === "iPhone 13";
+    const engine = ios && process.env.TEST_WEBKIT === "1" ? await webkit.launch() : browser;
+    if (engine !== browser) t.after(() => engine.close());
+    const context = await engine.newContext({ ...devices[device], reducedMotion: "reduce", serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      page.setDefaultTimeout(10000);
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, "clipboard", { value: { writeText: async url => { window.copied = url; } } });
+      });
+      await page.goto(site + "/shop?source=private-example#details");
+      await page.getByRole("button", { name: "Decline" }).click();
+      await page.locator(".pwa-mobile-cta").click();
+      const dialog = page.getByRole("dialog");
+      assert.match(await dialog.getByRole("tab", { selected: true }).innerText(), ios ? /iPhone/i : /Android/i);
+      assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+      if (ios) {
+        await dialog.getByText("Add to Home Screen", { exact: true }).waitFor();
+        await dialog.getByRole("button", { name: "Copy URL to open in Safari" }).click();
+        await dialog.getByText("Link copied for Safari").waitFor();
+        assert.equal(await page.evaluate(() => window.copied), site + "/");
+      } else {
+        await page.evaluate(() => window.dispatchEvent(Object.assign(new Event("beforeinstallprompt"), {
+          prompt: async () => {}, userChoice: Promise.resolve({ outcome: "dismissed" }),
+        })));
+        const install = dialog.getByRole("button", { name: "Install PureCap on Android" });
+        await install.click();
+        await dialog.getByText(/Installation dismissed/).waitFor();
+        assert.equal(await install.count(), 0);
+      }
+      await page.goto(site + "/login");
+      await page.locator(".security-form").waitFor();
+      assert.equal(await page.locator(".pwa-mobile-bar").count(), 0);
+    } finally { await context.close(); }
+  });
+
   await t.test("homepage interaction, install assets and offline fallback", async t => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
     t.after(() => context.close());
@@ -126,6 +200,20 @@ test("dashboard browser checks on a disposable store", { timeout: 360000 }, asyn
     page.on("pageerror", e => errors.push(e.message));
     await page.goto(site);
     await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller), null, { timeout: 15000 });
+    const asset = await page.evaluate(async () => {
+      const response = await fetch("/icons/icon-192.png?private-example=1");
+      return { ok: response.ok, cached: Boolean(await caches.match(response.url)) };
+    });
+    assert.deepEqual(asset, { ok: true, cached: false });
+    await page.goto(site + "/login");
+    const email = page.locator(".security-form input[name=email]");
+    await email.fill("local@purecap.test");
+    await page.evaluate(() => navigator.serviceWorker.dispatchEvent(new Event("controllerchange")));
+    const update = page.locator(".pwa-update-toast");
+    await update.waitFor();
+    await update.waitFor({ state: "detached" });
+    assert.equal(await email.inputValue(), "local@purecap.test");
+    await page.goto(site);
     const manifest = await (await context.request.get(site + "/manifest.webmanifest")).json();
     assert.equal(manifest.display, "standalone");
     for (const icon of manifest.icons) {
