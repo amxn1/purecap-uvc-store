@@ -41,6 +41,7 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
   }
   const paths = ["/", "/shop", "/products/purecap-one", "/cart", "/checkout", "/account", "/admin/login",
     "/vendor", "/track", "/help", "/login", "/signup", "/about", "/contact", "/how-it-works", "/care",
+    "/forgot-password", "/reset-password", `/reset-password?challengeId=${"a".repeat(24)}&token=${"b".repeat(64)}`,
     "/admin/analytics", "/account/feedback", "/admin/feedback", "/metrics.html",
     "/shipping-returns", "/privacy", "/unsubscribe", "/sitemap.xml", "/manifest.webmanifest", "/sw.js"];
   for (const path of paths) {
@@ -55,6 +56,11 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
       assert.equal(response.headers.has("x-powered-by"), false);
     }
     const text = await response.text();
+      if (path === "/reset-password") {
+        assert.match(text, /Request a new reset link/);
+        assert.doesNotMatch(text, /name="password"/);
+      }
+      if (path.startsWith("/reset-password?")) assert.match(text, /autocomplete="new-password"/i);
     if (path === "/") assert.match(text, /name="google-site-verification" content="purecap-smoke-verification"/);
     if (path === "/metrics.html") {
       assert.equal(response.headers.get("x-frame-options"), "SAMEORIGIN");
@@ -76,6 +82,7 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
     assert.doesNotMatch(text, /NEXT_HTTP_ERROR_FALLBACK;404|12\+ hours|24-hour cold|25\+ cycles|eliminating accidental exposure/);
     if (path === "/") {
       assert.match(text, /aria-label="Bottle models"/);
+      assert.equal((text.match(/<img [^>]*class="pc-photo"/g) ?? []).length, 2);
       assert.match(text, /Close Cap/);
       assert.match(text, /href="\/products\/purecap-one"/);
       assert.match(text, /aria-label="Bottle colors"/);
@@ -83,7 +90,8 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
       for (const fruit of ["avocado", "blueberry", "lemon", "strawberry"]) {
         for (const scene of ["orchard", "mobile", "pedestal", "care"]) {
           const asset = fruit + "-" + scene;
-          assert.ok(text.includes("/images/" + asset + ".webp"), asset);
+          const initiallyRendered = fruit === "avocado" || scene === "orchard" || scene === "mobile";
+          assert.equal(text.includes("/images/" + asset + ".webp"), initiallyRendered, asset);
           assets.push(asset);
         }
       }

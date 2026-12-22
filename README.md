@@ -111,7 +111,28 @@ After deployment, verify the URL-prefix property for `https://purecap.cv/` using
 
 The GitHub Actions workflow **PureCap availability** checks the homepage and `/api/health/ready` twice an hour when enabled on the default branch. It also supports manual runs. Three failed attempts fail the job. Review the run history for downtime and enable GitHub Actions failure notifications for the account responsible for the store. No third-party alert recipient is configured.
 
+## Database backup and recovery
+
+Use the commands below on a trusted operator machine with the backend dependencies installed. The store has no public backup endpoint. These commands do not automatically schedule backups or read the web application's environment file.
+
+1. Use a secret manager to supply `BACKUP_KEY_BASE64` (32 random bytes encoded as Base64). Keep a recovery copy separately from the archives. For backups, also supply `BACKUP_MONGODB_URI` with read access and an explicit source database on a snapshot-capable MongoDB replica set.
+2. Run the backup daily from a private scheduler, using a unique absolute filename on protected storage outside the repository. Alert on a nonzero exit or a missing daily file. Copy verified archives to separate storage with restricted access and a retention policy. The command refuses to overwrite files.
+3. Verify with the same key. Verification can run without any database connection. Schedule periodic restore drills.
+4. For recovery, supply `RESTORE_MONGODB_URI` with write access only to a new empty database named `purecap_restore_<suffix>` on an isolated server. Use a fresh name after a failed restore. Never point a drill at the running store.
+
+```sh
+npm --prefix backend run db:backup -- /private/backups/store-2026-12-22.pcbackup
+npm --prefix backend run db:verify -- /private/backups/store-2026-12-22.pcbackup
+npm --prefix backend run db:restore -- /private/backups/store-2026-12-22.pcbackup
+```
+
+The encrypted archive covers registered PureCap collections and indexes, excluding sessions and authentication challenges. It excludes media files, hosting settings, database users and external payment history. Pause schema migrations during export. The uncompressed archive is limited to 64 MiB. Use managed database backups for larger stores or point-in-time recovery.
+
+After restore, keep checkout, mail and background jobs offline while comparing totals, users, stock, reservations and pending notifications. Reconcile payments and refunds with Razorpay, including events after the snapshot. Review access changes since the backup and rotate session secrets before a separately authorized cutover. Retain the original database for rollback.
+
 ## Deployment
+
+Super admins can check payment, delivery and email settings in **Admin → Overview → Store configuration**. The indicators check configuration only. For test checkout, use matching Razorpay test keys and a dedicated webhook secret in the hosting environment and the Razorpay test dashboard. The webhook URL is `https://purecap.cv/api/webhooks/payments/razorpay`. Enable `payment.captured`, `order.paid`, `payment.failed`, `refund.processed` and `refund.failed`. Redeploy after changes, then verify signed delivery and a test payment before accepting orders.
 
 - For split hosting, use `frontend/` on Vercel and `backend/` on Render. Set `NEXT_PUBLIC_API_BASE_URL` to the API URL including `/api`, `NEXT_PUBLIC_SITE_URL` to the storefront origin and `FRONTEND_ORIGIN` to the allowed storefront origin. Use same-site domains or a same-origin proxy for cookies.
 - The root `vercel.json` also describes a combined deployment. Leave the public API URL unset for same-origin `/api` requests. The server prefers `BACKEND_API_URL` when supplied. Set `NEXT_PUBLIC_DEMO_CATALOG=false` for production.

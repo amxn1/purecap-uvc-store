@@ -13,6 +13,9 @@
     "seed": "node --env-file-if-exists=.env src/seed.js",
     "dev:payments": "node --env-file=.env src/local-payments.js",
     "check:payments": "node --env-file-if-exists=.env src/check-payments.js",
+    "db:backup": "node scripts/database.js backup",
+    "db:verify": "node scripts/database.js verify",
+    "db:restore": "node scripts/database.js restore",
     "test": "node --test"
   },
   "dependencies": {

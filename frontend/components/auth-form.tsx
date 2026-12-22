@@ -13,7 +13,7 @@ const labels: Record<AuthMode, [string, string]> = {
   login: ["Sign in", "Access orders, addresses and your wishlist."],
   signup: ["Create an account", "Set up your PureCap account and manage bottle updates."],
   "forgot-password": ["Find your account", "Enter your email to request a password reset."],
-  "reset-password": ["Reset password", "Use the challenge and reset token from your email."],
+  "reset-password": ["Reset password", "Enter a new password for your PureCap account."],
   staff: ["Staff sign-in", "Use your authorized PureCap staff account."],
   vendor: ["Vendor sign-in", "Sign in with the account provided by PureCap."],
 };
@@ -49,7 +49,7 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
         await post("/auth/forgot-password", { email });
         setMessage("If an account matches that email, we sent a password reset link to your inbox.");
       } else if (mode === "reset-password") {
-        await post("/auth/reset-password", { challengeId: data.get("challengeId"), token: data.get("token"), password });
+        await post("/auth/reset-password", { challengeId: resetChallenge, token: resetToken, password });
         setMessage("Password updated. Redirecting to sign in…");
         window.setTimeout(() => router.push("/login"), 1200);
       } else {
@@ -76,21 +76,26 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
   }
 
   const Icon = challengeId ? MailCheck : mode === "staff" ? ShieldCheck : mode.includes("password") ? KeyRound : UserRound;
-  const hasResetLink = mode === "reset-password" && Boolean(resetChallenge && resetToken);
+  if (mode === "reset-password" && (!/^[a-f0-9]{24}$/.test(resetChallenge) || !/^[a-f0-9]{64}$/.test(resetToken))) {
+    return <section className="panel form-panel security-form">
+      <div className="security-form-intro">
+        <h1>Request a new reset link</h1>
+        <p>This link is incomplete. Open the full link in your email or request a new one.</p>
+      </div>
+      <Link className="button" href="/forgot-password">Request reset link</Link>
+    </section>;
+  }
 
   return <section className="panel form-panel security-form">
     <div className="security-form-intro">
       <span className="workspace-icon" aria-hidden="true"><Icon size={22} strokeWidth={1.65} /></span>
       <h1>{challengeId ? "Check your email" : title}</h1>
-      <p>{challengeId ? "Enter the six-digit verification code sent to your email." : hasResetLink ? "Enter a new password for your PureCap account." : description}</p>
+      <p>{challengeId ? "Enter the six-digit verification code sent to your email." : description}</p>
     </div>
     <form className="stack-form" onSubmit={submit}>
       {challengeId ? <label>Verification code<input name="otp" autoComplete="one-time-code" inputMode="numeric" required pattern="[0-9]{6}" maxLength={6} /></label> : <>
         {mode === "signup" && <label>Name<input name="name" autoComplete="name" maxLength={100} required /></label>}
         {mode !== "reset-password" && <label>Email<input type="email" name="email" autoComplete="email" required /></label>}
-        {mode === "reset-password" && (hasResetLink
-          ? <><input type="hidden" name="challengeId" value={resetChallenge} /><input type="hidden" name="token" value={resetToken} /></>
-          : <><label>Challenge ID<input name="challengeId" defaultValue={resetChallenge} required /></label><label>Reset token<input name="token" defaultValue={resetToken} required /></label></>)}
         {mode !== "forgot-password" && (
           <label>
             {mode === "reset-password" ? "New password" : "Password"}
@@ -134,6 +139,7 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
       </button>
       {challengeId && <button className="text-link bare" type="button" disabled={busy} onClick={resend}>Resend code</button>}
       <p className="form-status" role="status">{message}</p>
+      {mode === "reset-password" && <Link className="text-link" href="/forgot-password">Request another reset link</Link>}
     </form>
     {mode === "login" && <div className="button-row security-form-links"><Link className="text-link" href="/signup">Create account</Link><Link className="text-link" href="/forgot-password">Forgot password?</Link></div>}
     {mode === "signup" && <div className="button-row security-form-links"><span className="muted" style={{ fontSize: "14px" }}>Already have an account?</span><Link className="text-link" href="/login">Sign in</Link></div>}

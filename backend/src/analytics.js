@@ -4,6 +4,22 @@ import { z } from "zod";
 import { ApiError, send } from "./http.js";
 import { Inventory, Order } from "./models/index.js";
 import { activityReport } from "./insights.js";
+import { authConfigured, gatewayConfigured, paymentsEnabled, webhookConfigured } from "./config.js";
+import { deliveryReady } from "./mail.js";
+
+function serviceChecks(config) {
+  const mode = config.razorpayKeyId.startsWith("rzp_test_") ? "Test" :
+    config.razorpayKeyId.startsWith("rzp_live_") ? "Live" : "Unknown";
+  return {
+    checkout: paymentsEnabled(config),
+    gateway: gatewayConfigured(config) ? mode : "Missing keys",
+    webhook: webhookConfigured(config),
+    authentication: authConfigured(config),
+    email: config.consoleAuthDelivery ? "Local console" : deliveryReady(config) ? "Configured" : "Missing settings",
+    delivery: config.pinPrefixes.length > 0,
+    https: config.frontendOrigins.every(origin => origin.startsWith("https://")),
+  };
+}
 
 const dayMs = 86_400_000;
 const dates = z.object({ from: z.string().date().optional(), to: z.string().date().optional() }).strict();
@@ -140,7 +156,11 @@ export function analyticsHandlers(config) {
   }
 
   return {
-    async view(req, res) { return send(res, await summary(req.query)); },
+    async view(req, res) {
+      const data = await summary(req.query);
+      if (req.user.role === "super_admin") data.services = serviceChecks(config);
+      return send(res, data);
+    },
     async report(req, res) {
       const period = range(req.query);
       const [sales, activity] = await Promise.all([summary(req.query), activityReport(period)]);

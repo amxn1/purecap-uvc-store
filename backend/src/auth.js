@@ -287,7 +287,9 @@ async function consume(config, id, secret, purposes) {
     { $set: { consumedAt: new Date() } }, { returnDocument: "after" });
   if (challenge) return challenge;
   await AuthChallenge.updateOne({ ...active, secretHash: { $ne: digest } }, { $inc: { attempts: 1 } });
-  throw new ApiError(401, "INVALID_CHALLENGE", "The verification code is invalid or expired.");
+  throw new ApiError(401, "INVALID_CHALLENGE", purposes.includes("reset-password")
+    ? "This password reset link is invalid or expired. Request a new link."
+    : "The verification code is invalid or expired.");
 }
 
 async function authenticatePassword(input, audience) {

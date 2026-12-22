@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
+import { mkdtemp, readFile, unlink, rmdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runDatabaseCommand } from "../scripts/database.js";
 import { once } from "node:events";
 import test from "node:test";
 import bcrypt from "bcryptjs";
@@ -70,6 +74,7 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
   console.info = (...args) => {
     if (args[0] === "Development authentication code" && args[1]?.code) {
       capturedOtps.push(args[1].code);
+      return;
     }
     origInfo(...args);
   };
@@ -185,12 +190,17 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
   let sellableLotId;
 
   await t.test("staff RBAC, multi-variant catalog, spare inventory isolation, and quote coupons", async () => {
+    const overview = await apiFetch("/admin/dashboard", { headers: adminHeaders });
+    assert.deepEqual((await overview.json()).data.services, {
+      checkout: false, gateway: "Missing keys", webhook: false, authentication: true,
+      email: "Local console", delivery: true, https: false,
+    });
     const createStaff = await apiFetch("/admin/staff", jsonReq("POST", {
       name: "Ops Viewer",
       email: "ops@purecap.test",
       password: "OpsPassword123!",
       role: "staff",
-      permissions: ["orders:read", "catalog:read"],
+      permissions: ["orders:read", "catalog:read", "dashboard:read"],
     }, adminHeaders));
     assert.equal(createStaff.status, 201);
 
@@ -199,6 +209,9 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
       password: "OpsPassword123!",
     }));
     const opsToken = (await opsLogin.json()).data.accessToken;
+    const opsDashboard = await apiFetch("/admin/dashboard", { headers: { Authorization: `Bearer ${opsToken}` } });
+    assert.equal(opsDashboard.status, 200);
+    assert.ok(!("services" in (await opsDashboard.json()).data));
     for (const path of ["/admin/analytics", "/admin/analytics/acquisition", "/admin/feedback"]) {
       assert.equal((await apiFetch(path, { headers: { Authorization: `Bearer ${opsToken}` } })).status, 403);
     }
@@ -1067,5 +1080,86 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
     } finally {
       await new Promise((resolve) => payServer.close(resolve));
     }
+  });
+
+  await t.test("one-time password reset invalidates prior sessions and requires a fresh login OTP", async t => {
+    const email = "recovery@purecap.test";
+    const originalConfig = { ...config };
+    Object.assign(config, { consoleAuthDelivery: false, authDelivery: "resend", emailApiKey: "mock-only" });
+    t.after(() => Object.assign(config, originalConfig));
+    const messages = [];
+    const localFetch = globalThis.fetch;
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+      if (url.startsWith(baseUrl + "/")) return localFetch(url, options);
+      assert.equal(url, "https://api.resend.com/emails");
+      const message = JSON.parse(options.body);
+      assert.deepEqual(message.to, [email]);
+      messages.push(message);
+      return Response.json({ id: "mock-email" });
+    });
+    const password = "OriginalPass123!";
+    const post = (path, data) => apiFetch("/auth/" + path, jsonReq("POST", data));
+    async function verify(response) {
+      assert.equal(response.status, 202);
+      const { data: { challengeId } } = await response.json();
+      const otp = messages.at(-1).text.match(/\b\d{6}\b/)[0];
+      const result = await post("verify-otp", { challengeId, otp });
+      assert.equal(result.status, 200);
+      return result;
+    }
+    const original = await verify(await post("signup", { name: "Recovery", email, password }));
+    const cookie = extractCookie(original, "customer_refresh");
+    const { data: { accessToken } } = await original.json();
+    const forgot = await post("forgot-password", { email });
+    assert.equal(forgot.status, 202);
+    assert.deepEqual((await forgot.json()).data, { accepted: true });
+    const link = new URL(messages.at(-1).text.split("\n").at(-1));
+    assert.equal(link.origin, config.frontendOrigin);
+    assert.equal(link.pathname, "/reset-password");
+    assert.ok(messages.at(-1).html.includes(link.href));
+    const resetLink = Object.fromEntries(link.searchParams);
+    assert.match(resetLink.token, /^[a-f0-9]{64}$/);
+    const reset = { ...resetLink, password: "ChangedPass123!" };
+    assert.equal((await post("reset-password", reset)).status, 204);
+    assert.equal((await post("reset-password", reset)).status, 401);
+    assert.equal((await apiFetch("/account", { headers: { Authorization: "Bearer " + accessToken } })).status, 401);
+    assert.equal((await apiFetch("/auth/refresh", jsonReq("POST", {}, { Cookie: cookie }))).status, 401);
+    assert.equal((await post("login", { email, password })).status, 401);
+    await verify(await post("login", { email, password: reset.password }));
+  });
+
+  await t.test("encrypted snapshot restores data and indexes to a fresh database without login sessions", async t => {
+    const dir = await mkdtemp(join(tmpdir(), "purecap-drill-"));
+    const file = join(dir, "sample.pcbackup");
+    t.after(async () => {
+      await unlink(file);
+      await rmdir(dir);
+    });
+    const env = {
+      BACKUP_KEY_BASE64: randomBytes(32).toString("base64"),
+      BACKUP_MONGODB_URI: mongoUri,
+      RESTORE_MONGODB_URI: replset.getUri("purecap_restore_drill"),
+    };
+    const run = (cmd, overrides) => runDatabaseCommand(cmd, file, { ...env, ...overrides });
+    const summary = await run("backup");
+    assert.ok(summary.records > 0);
+    assert.deepEqual(await run("verify"), summary);
+    await assert.rejects(run("backup"), { code: "EEXIST" });
+    await assert.rejects(run("restore", { RESTORE_MONGODB_URI: mongoUri }), /separate/);
+    await assert.rejects(run("restore", { BACKUP_KEY_BASE64: randomBytes(32).toString("base64") }));
+    const copy = mongoose.connection.getClient().db("purecap_restore_drill");
+    assert.equal((await copy.listCollections().toArray()).length, 0);
+    assert.deepEqual(await run("restore"), summary);
+    const customer = await User.collection.findOne({ email: "recovery@purecap.test" });
+    assert.deepEqual(await copy.collection("users").findOne({ _id: customer._id }), customer);
+    assert.equal(await copy.collection("orders").countDocuments(), await Order.countDocuments());
+    assert.equal(await copy.collection("refreshsessions").countDocuments(), 0);
+    assert.equal(await copy.collection("authchallenges").countDocuments(), 0);
+    assert.ok((await copy.collection("users").indexes()).some(i => i.unique && i.key.email));
+    await assert.rejects(run("restore"), /empty/);
+    const bytes = await readFile(file);
+    bytes[bytes.length - 1] ^= 1;
+    await writeFile(file, bytes);
+    await assert.rejects(run("verify"));
   });
 });

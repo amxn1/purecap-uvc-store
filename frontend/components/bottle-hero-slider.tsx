@@ -8,11 +8,14 @@ import { PureCapBottle3D } from "./purecap-bottle-3d";
 import { editions, finishFruit, FloatingFruit, type Fruit } from "./studio-fruit";
 
 function StudioPhoto({ fruit, scene }: { fruit: Fruit; scene: "pedestal" | "care" }) {
+  // Keep the previous photo visible until the selected finish has loaded.
+  const [visible, setVisible] = useState(fruit);
   return (
     <div className="pc-photos" aria-hidden="true">
-      {editions.map(({ fruit: name }) => (
-        <img key={name} className="pc-photo" data-active={name === fruit} alt=""
-          src={`/images/${name}-${scene}.webp`} loading="lazy" />
+      {editions.filter(({ fruit: name }) => name === fruit || name === visible).map(({ fruit: name }) => (
+        <img key={name} className="pc-photo" data-active={name === visible} alt=""
+          src={`/images/${name}-${scene}.webp`} loading="lazy" decoding="async"
+          onLoad={() => { if (name === fruit) setVisible(name); }} />
       ))}
     </div>
   );

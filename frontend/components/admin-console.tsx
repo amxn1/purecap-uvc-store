@@ -92,6 +92,10 @@ type SupportTicket = {
 };
 
 type Dashboard = {
+  services?: {
+    checkout: boolean; gateway: string; webhook: boolean; authentication: boolean;
+    email: string; delivery: boolean; https: boolean;
+  };
   activity?: ActivityData;
   orders: number;
   paidOrders?: number;
@@ -156,6 +160,7 @@ type MediaSignResult = {
 };
 
 function DashboardView({ data }: { data?: Dashboard }) {
+  const services = data?.services;
   const max = Math.max(1, ...(data?.dailyRevenue.map((item) => item.revenuePaise) ?? []));
   return <>
     <div className="admin-kpis">
@@ -163,6 +168,19 @@ function DashboardView({ data }: { data?: Dashboard }) {
       <div className="kpi"><div><span>Collected revenue</span><strong>{data ? money(data.revenuePaise) : "—"}</strong>{data && (data.refundedPaise ?? 0) > 0 && <small className="muted">Net {money(data.netRevenuePaise ?? data.revenuePaise)} · Refunded {money(data.refundedPaise ?? 0)}</small>}</div><span className="workspace-icon" aria-hidden="true"><CircleDollarSign size={19} /></span></div>
       <div className="kpi"><div><span>Low-stock variants</span><strong>{data?.lowStock ?? "—"}</strong></div><span className="workspace-icon" aria-hidden="true"><Warehouse size={19} /></span></div>
     </div>
+    {services && <section className="panel">
+      <h2>Store configuration</h2>
+      <p className="muted">These checks show server settings. Confirm payment and email delivery with a test order.</p>
+      <dl className="spec-list">
+        <div><dt>New orders</dt><dd>{services.checkout ? "Enabled" : "Disabled"}</dd></div>
+        <div><dt>Razorpay mode</dt><dd>{services.gateway}</dd></div>
+        <div><dt>Webhook secret</dt><dd>{services.webhook ? "Configured" : "Missing or reused"}</dd></div>
+        <div><dt>Sign-in settings</dt><dd>{services.authentication ? "Configured" : "Check secrets"}</dd></div>
+        <div><dt>Account email</dt><dd>{services.email}</dd></div>
+        <div><dt>Delivery PIN codes</dt><dd>{services.delivery ? "Configured" : "Missing"}</dd></div>
+        <div><dt>Storefront HTTPS</dt><dd>{services.https ? "Configured" : "Check URLs"}</dd></div>
+      </dl>
+    </section>}
     <div className="two-columns">
       <section className="panel"><h2>Revenue by day</h2>
         {data?.dailyRevenue.length ? <ul className="revenue-chart" aria-label="Daily revenue">{data.dailyRevenue.map(({ date, revenuePaise, orders }) => <li key={date}>
