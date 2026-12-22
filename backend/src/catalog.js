@@ -2,7 +2,7 @@ import { releaseExpiredReservations } from "./reservations.js";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { recordAudit } from "./audit.js";
-import { paymentsEnabled } from "./config.js";
+import { isolatedTestCheckout, paymentsEnabled } from "./config.js";
 import { ApiError, objectId, send, slug } from "./http.js";
 import { Coupon, HomepageContent, Inventory, Order, Product, Review, Variant } from "./models/index.js";
 
@@ -222,6 +222,40 @@ async function setVariantStock(variantId, availableQuantity, actorId) {
   });
 }
 
+export async function calculateQuote(config, input) {
+  const quantities = new Map();
+  for (const { variantId, quantity } of input.items) {
+    const id = variantId.toLowerCase();
+    const updated = (quantities.get(id) || 0) + quantity;
+    if (updated > 10) throw new ApiError(400, "INVALID_QUANTITY", "Order up to 10 units per variant.");
+    quantities.set(id, updated);
+  }
+  let variants = demo.variants;
+  const usingDatabase = databaseMode(config);
+  if (usingDatabase) {
+    const found = await Variant.find({ _id: { $in: [...quantities.keys()] }, status: "active" }).lean();
+    const products = await Product.find({ _id: { $in: found.map((variant) => variant.productId) },
+      status: "published" }).select("_id").lean();
+    const published = new Set(products.map((product) => String(product._id)));
+    variants = await withAvailability(found.filter((variant) => published.has(String(variant.productId))));
+  }
+  const available = new Map(variants.map((variant) => [String(variant._id), variant]));
+  const items = [...quantities].map(([variantId, quantity]) => {
+    const variant = available.get(variantId);
+    if (!variant || quantity > variant.availableQuantity) {
+      throw new ApiError(409, "INSUFFICIENT_STOCK", "One or more requested variants are unavailable.");
+    }
+    return { variantId, quantity, unitPricePaise: variant.pricePaise, lineTotalPaise: variant.pricePaise * quantity };
+  });
+  const subtotalPaise = items.reduce((total, item) => total + item.lineTotalPaise, 0);
+  const discountPaise = await couponDiscount(input.couponCode, items, available, usingDatabase);
+  const serviceable = Boolean(input.pinCode && config.pinPrefixes.some((prefix) => input.pinCode.startsWith(prefix)));
+  const shippingPaise = serviceable && items.length ? config.shippingFeePaise : 0;
+  return { items, subtotalPaise, discountPaise, shippingPaise, totalPaise: subtotalPaise - discountPaise + shippingPaise,
+    currency: "INR", serviceable, shippingPending: !input.pinCode, paymentsEnabled: paymentsEnabled(config),
+    testMode: config.razorpayKeyId.startsWith("rzp_test_"), isolated: isolatedTestCheckout(config) };
+}
+
 export function catalogHandlers(config) {
   return {
     async products(req, res) {
@@ -301,38 +335,7 @@ export function catalogHandlers(config) {
     },
 
     async quote(req, res) {
-      const input = quoteSchema.parse(req.body);
-      const quantities = new Map();
-      for (const { variantId, quantity } of input.items) {
-        const id = variantId.toLowerCase();
-        const updated = (quantities.get(id) || 0) + quantity;
-        if (updated > 10) throw new ApiError(400, "INVALID_QUANTITY", "Order up to 10 units per variant.");
-        quantities.set(id, updated);
-      }
-      let variants = demo.variants;
-      const usingDatabase = databaseMode(config);
-      if (usingDatabase) {
-        const found = await Variant.find({ _id: { $in: [...quantities.keys()] }, status: "active" }).lean();
-        const products = await Product.find({ _id: { $in: found.map((variant) => variant.productId) },
-          status: "published" }).select("_id").lean();
-        const published = new Set(products.map((product) => String(product._id)));
-        variants = await withAvailability(found.filter((variant) => published.has(String(variant.productId))));
-      }
-      const available = new Map(variants.map((variant) => [String(variant._id), variant]));
-      const items = [...quantities].map(([variantId, quantity]) => {
-        const variant = available.get(variantId);
-        if (!variant || quantity > variant.availableQuantity) {
-          throw new ApiError(409, "INSUFFICIENT_STOCK", "One or more requested variants are unavailable.");
-        }
-        return { variantId, quantity, unitPricePaise: variant.pricePaise, lineTotalPaise: variant.pricePaise * quantity };
-      });
-      const subtotalPaise = items.reduce((total, item) => total + item.lineTotalPaise, 0);
-      const discountPaise = await couponDiscount(input.couponCode, items, available, usingDatabase);
-      const serviceable = Boolean(input.pinCode && config.pinPrefixes.some((prefix) => input.pinCode.startsWith(prefix)));
-      const shippingPaise = serviceable && items.length ? config.shippingFeePaise : 0;
-      return send(res, { items, subtotalPaise, discountPaise, shippingPaise, totalPaise: subtotalPaise - discountPaise + shippingPaise,
-        currency: "INR", serviceable, shippingPending: !input.pinCode, paymentsEnabled: paymentsEnabled(config),
-        testMode: config.razorpayKeyId.startsWith("rzp_test_") });
+      return send(res, await calculateQuote(config, quoteSchema.parse(req.body)));
     },
 
     async adminList(_req, res) {

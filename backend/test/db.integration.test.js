@@ -615,6 +615,45 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
         pincode: "560001",
       };
 
+      await t.test("hosted test checkout verifies Razorpay without storing sales or touching inventory", async t => {
+        const origin = "https://purecap.cv";
+        const hosted = { ...rzpConfig, production: true, frontendOrigin: origin, frontendOrigins: [origin],
+          razorpayKeyId: "rzp_test_example", razorpayWebhookSecret: "" };
+        const web = createApp(hosted).listen(0, "127.0.0.1");
+        await once(web, "listening");
+        t.after(() => { paymentState = "captured"; web.close(); });
+        const post = (path, body) => fetch(`http://127.0.0.1:${web.address().port}/api/checkout/${path}`,
+          jsonReq("POST", body, { Origin: origin }));
+        const input = { items: [{ variantId: limitedVarId, quantity: 1 }], pinCode: "560001" };
+        const quote = (await (await post("quote", input)).json()).data;
+        assert.ok(quote.isolated && quote.testMode && quote.paymentsEnabled);
+        const body = { ...input, expectedTotalPaise: quote.totalPaise, idempotencyKey: "test-isolation" };
+        const before = await Order.countDocuments();
+        assert.equal((await post("session", { ...body, expectedTotalPaise: 100 })).status, 409);
+        const session = await post("session", body);
+        assert.equal(session.status, 201);
+        const { data: { orderId, razorpayOrderId, keyId } } = await session.json();
+        assert.equal(keyId, hosted.razorpayKeyId);
+        assert.equal((await (await post("session", body)).json()).data.razorpayOrderId, razorpayOrderId);
+        const razorpayPaymentId = "pay_test123";
+        const verify = { orderId, razorpayOrderId, razorpayPaymentId,
+          razorpaySignature: createHmac("sha256", rzpKeySecret).update(razorpayOrderId + "|" + razorpayPaymentId).digest("hex") };
+        assert.equal((await post("verify", { ...verify, razorpaySignature: "invalid" })).status, 400);
+        paymentState = "authorized";
+        assert.equal((await post("verify", verify)).status, 202);
+        paymentState = "captured";
+        const original = mockOrders.get(razorpayOrderId);
+        original.amount += 1;
+        assert.equal((await post("verify", verify)).status, 422);
+        original.amount -= 1;
+        const result = (await (await post("verify", verify)).json()).data;
+        assert.ok(result.isolated && result.paymentStatus === "paid");
+        assert.equal((await post("verify", verify)).status, 200);
+        assert.equal((await post("session", body)).status, 409);
+        assert.equal(await Order.countDocuments(), before);
+        assert.equal((await Inventory.findOne({ variantId: limitedVarId })).reserved, 0);
+      });
+
       await t.test("a stale quoted total cannot reserve inventory", async () => {
         const response = await payFetch("/checkout/session", jsonReq("POST", {
           items: [{ variantId: limitedVarId, quantity: 1 }], shippingAddress: address,

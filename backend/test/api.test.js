@@ -277,7 +277,7 @@ test("CSV escaping neutralizes formulas and new models/handlers enforce boundari
   assert.equal((await request("/products?q[$ne]=x")).status, 400);
 });
 
-test("new orders require separate payment, webhook and auth credentials", () => {
+test("hosted checkout only permits test keys and rejects reused webhook credentials", () => {
   const environment = {
     NODE_ENV: "production", FRONTEND_ORIGIN: "https://shop.example.test",
     RAZORPAY_KEY_ID: "rzp_test_example", RAZORPAY_KEY_SECRET: "test-api-secret",
@@ -290,8 +290,9 @@ test("new orders require separate payment, webhook and auth credentials", () => 
   assert.equal(paymentsEnabled(getConfig(testEnv)), true);
   assert.throws(() => getConfig({ ...testEnv, RAZORPAY_KEY_ID: "rzp_live_example" }), /test key/);
   for (const name of Object.keys(environment).filter((k) => k !== "NODE_ENV")) {
-    assert.equal(paymentsEnabled(getConfig({ ...environment, [name]: "" })), false, name);
+    assert.equal(paymentsEnabled(getConfig({ ...environment, [name]: "" })), name === "RAZORPAY_WEBHOOK_SECRET", name);
   }
+  assert.equal(paymentsEnabled(getConfig({ ...environment, RAZORPAY_KEY_ID: "rzp_live_example" })), false);
   const config = getConfig(environment);
   const raw = Buffer.from('{ "event": "order.paid" }');
   const signature = createHmac("sha256", config.razorpayWebhookSecret).update(raw).digest("hex");
@@ -299,7 +300,7 @@ test("new orders require separate payment, webhook and auth credentials", () => 
   assert.equal(verifyWebhookSignature(config, Buffer.from(JSON.stringify(JSON.parse(raw))), signature), false);
   for (const secret of ["", config.razorpayKeySecret]) {
     const incomplete = { ...config, razorpayWebhookSecret: secret };
-    assert.equal(paymentsEnabled(incomplete), false);
+    assert.equal(paymentsEnabled(incomplete), secret === "");
     assert.equal(verifyWebhookSignature(incomplete, raw, signature), false);
   }
 });

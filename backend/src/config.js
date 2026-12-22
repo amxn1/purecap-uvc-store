@@ -67,9 +67,18 @@ export function webhookConfigured(config) {
 
 // Only new orders depend on every checkout prerequisite. Disabling sales
 // must never prevent signed events or refunds for previous transactions.
+export function isolatedTestCheckout(config) {
+  return config.production && /^rzp_test_[A-Za-z0-9]+$/.test(config.razorpayKeyId);
+}
+
 export function paymentsEnabled(config) {
+  // PureCap is pre-launch. Never start a payment using a live key.
+  if (!config.razorpayKeyId.startsWith("rzp_test_")) return false;
+  const ready = config.production
+    ? isolatedTestCheckout(config) && (!config.razorpayWebhookSecret || webhookConfigured(config))
+    : webhookConfigured(config);
   return Boolean(config.mongoUri && config.pinPrefixes.length && authConfigured(config) &&
-    gatewayConfigured(config) && webhookConfigured(config) &&
+    gatewayConfigured(config) && ready &&
     ![config.accessSecret, config.refreshSecret, config.challengeSecret].includes(config.razorpayKeySecret) &&
     (!config.production || config.frontendOrigins.every((origin) => origin.startsWith("https://"))));
 }

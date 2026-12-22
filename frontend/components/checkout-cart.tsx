@@ -62,6 +62,7 @@ type Quote = {
   serviceable: boolean;
   paymentsEnabled: boolean;
   testMode: boolean;
+  isolated?: boolean;
 };
 
 type SavedAddress = {
@@ -76,6 +77,7 @@ type SavedAddress = {
 };
 
 type CheckoutSessionResponse = {
+  isolated?: boolean;
   orderId: string;
   reference: string;
   keyId: string;
@@ -87,6 +89,7 @@ type CheckoutSessionResponse = {
 };
 
 type VerifiedOrder = {
+  isolated?: boolean;
   orderId: string;
   reference: string;
   paymentStatus: string;
@@ -259,9 +262,8 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
 
       const request = {
         items: cart.map(({ variantId, quantity }) => ({ variantId, quantity })),
-        shippingAddress,
+        ...(quote.isolated ? { pinCode } : { shippingAddress, guestEmail }),
         expectedTotalPaise: quote.totalPaise,
-        ...(guestEmail ? { guestEmail } : {}),
         ...(couponCode ? { couponCode } : {}),
       };
       const details = JSON.stringify([customer?.user.id, request]);
@@ -273,6 +275,9 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
         ...request, idempotencyKey: idempotencyRef.current.key,
       }, customer?.accessToken);
 
+      if (!session.keyId.startsWith("rzp_test_") || Boolean(quote.isolated) !== Boolean(session.isolated)) {
+        throw new Error("Test checkout is unavailable. Refresh the page and try again.");
+      }
       const measure = (event: "begin_checkout" | "purchase") => {
         if (!session.keyId.startsWith("rzp_test_")) {
           trackOrder(event, session.orderId, session.currency, session.amountPaise, quote.shippingPaise, cart);
@@ -283,25 +288,33 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
         amount: session.amountPaise,
         currency: session.currency,
         name: "PureCap",
-        description: `Order ${session.reference}`,
+        description: session.isolated ? "PureCap test payment" : `Order ${session.reference}`,
         order_id: session.razorpayOrderId,
         prefill: session.prefill,
         theme: { color: "#1f3c2f" },
         modal: {
           ondismiss: () => {
             setPaying(false);
-            setPayMessage("Payment window closed before completion. Your stock reservation will auto-expire if unpaid.");
+            setPayMessage(session.isolated ? "Test payment closed. No order was placed." :
+              "Payment window closed before completion. Your stock reservation will auto-expire if unpaid.");
           },
         },
         handler: async (rzpResponse: RazorpaySuccess) => {
           try {
-            const { data: verified } = await post<VerifiedOrder>("/checkout/verify", {
+            const verify = () => post<VerifiedOrder>("/checkout/verify", {
               orderId: session.orderId,
               razorpayOrderId: rzpResponse.razorpay_order_id,
               razorpayPaymentId: rzpResponse.razorpay_payment_id,
               razorpaySignature: rzpResponse.razorpay_signature,
             });
-            if (checkoutResult(verified).paid) {
+            let { data: verified } = await verify();
+            for (let attempt = 0; verified.isolated && verified.paymentStatus === "pending" && attempt < 4; attempt++) {
+              await new Promise(resolve => window.setTimeout(resolve, 1500));
+              verified = (await verify()).data;
+            }
+            if (verified.isolated) {
+              idempotencyRef.current = { details: "", key: "" };
+            } else if (checkoutResult(verified).paid) {
               measure("purchase");
               clearCart();
             }
@@ -329,6 +342,22 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
   }
 
   if (checkout && confirmed) {
+    if (confirmed.isolated) {
+      const paid = confirmed.paymentStatus === "paid";
+      return <PurchaseStudio checkout>
+        <div className="purchase-card purchase-result" role="status">
+          {paid ? <CheckCircle2 size={32} /> : <Clock size={32} />}
+          <p className="eyebrow">RAZORPAY TEST MODE</p>
+          <h1>{paid ? "Test payment successful" : "Test payment pending"}</h1>
+          <p>{paid ? "Razorpay confirmed the test payment." : "Razorpay has not confirmed capture yet."} No money was charged and nothing will ship.</p>
+          <p>Test reference <strong>{confirmed.reference}</strong></p>
+          <div className="button-row">
+            <Link className="button" href="/shop">Continue shopping</Link>
+            <Link className="text-link" href="/cart">Back to cart</Link>
+          </div>
+        </div>
+      </PurchaseStudio>;
+    }
     const outcome = checkoutResult(confirmed);
     return (
       <PurchaseStudio checkout>
@@ -384,6 +413,11 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
           {quote?.serviceable && <p className="notice">Standard delivery is available for PIN {pinCode}.</p>}
 
           <hr />
+          {quote?.isolated ? <form id="checkout-pay-form" onSubmit={placeOrder}>
+            <h2>Try Razorpay</h2>
+            <p>Use Netbanking and choose a bank, then select Success or Failure on the test page. No shipping address or real banking details are needed.</p>
+            <p className="notice">This test leaves your cart unchanged. No order will ship.</p>
+          </form> : quote && !quote.isolated ? <>
           <h2>Shipping details</h2>
           {savedAddresses.length > 0 && (
             <label className="saved-address">
@@ -419,6 +453,7 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
               <label>State<input name="state" defaultValue={selectedAddress?.state ?? ""} autoComplete="shipping address-level1" maxLength={100} required /></label>
             <input type="hidden" name="pincode" value={pinInput || pinCode || selectedAddress?.pincode || ""} />
           </form>
+          </> : null}
           <Link href="/cart" className="purchase-back"><ArrowLeft size={16} /> Back to cart</Link>
         </section> : <section className="purchase-card purchase-items" aria-label="Cart items">{cart.map((item) => <article className="purchase-item" key={item.variantId}>
           <BottleThumbnail item={item} />

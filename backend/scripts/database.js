@@ -8,7 +8,7 @@ import "../src/insights.js";
 const { MongoClient, BSON } = mongoose.mongo;
 const magic = Buffer.from("PCDB01");
 const limit = 64 * 1024 * 1024;
-const excluded = new Set([AuthChallenge.collection.name, RefreshSession.collection.name]);
+const excluded = new Set([AuthChallenge.collection.name, RefreshSession.collection.name, "testcheckouts"]);
 const allowed = new Set(Object.values(mongoose.models).map(model => model.collection.name)
   .filter(name => !excluded.has(name)));
 

@@ -4,7 +4,8 @@ import { z } from "zod";
 import { cancelUnpaid, releaseExpiredReservations, reserveStock } from "./reservations.js";
 import { requestRefund, settleRefund } from "./refunds.js";
 import { requireRole } from "./auth.js";
-import { gatewayConfigured, paymentsEnabled, webhookConfigured } from "./config.js";
+import { gatewayConfigured, isolatedTestCheckout, paymentsEnabled, webhookConfigured } from "./config.js";
+import { openTestCheckout, verifyTestCheckout } from "./sandbox-checkout.js";
 import { ApiError, objectId, send } from "./http.js";
 import {
   Cart,
@@ -42,6 +43,11 @@ const sessionSchema = z.object({
   couponCode: z.string().trim().min(1).max(40).optional(),
   idempotencyKey: z.string().trim().min(8).max(160),
 }).strict();
+
+const testSessionSchema = sessionSchema.omit({ shippingAddress: true, guestEmail: true }).extend({
+  pinCode: addressSchema.shape.pincode,
+  expectedTotalPaise: z.number().int().positive(),
+});
 
 const verifySchema = z.object({
   orderId: objectId,
@@ -174,6 +180,7 @@ export function paymentHandlers(config) {
   return {
     async createSession(req, res) {
       assertPaymentsReady(config, "checkout");
+      if (isolatedTestCheckout(config)) return openTestCheckout(config, testSessionSchema.parse(req.body), res);
       const input = sessionSchema.parse(req.body);
       const customerEmail = req.user?.email || input.guestEmail;
       if (!customerEmail) {
@@ -422,6 +429,7 @@ export function paymentHandlers(config) {
     async verifyPayment(req, res) {
       assertPaymentsReady(config);
       const input = verifySchema.parse(req.body);
+      if (isolatedTestCheckout(config)) return verifyTestCheckout(config, input, res);
 
       const [order, attempt] = await Promise.all([
         Order.findById(input.orderId),

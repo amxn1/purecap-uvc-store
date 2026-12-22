@@ -59,7 +59,11 @@ The storefront supports catalog filters, customer and guest carts, address manag
 
 Run `npm --prefix backend run check:payments` to check configuration locally. It returns a nonzero exit code if new sessions are disabled. It never prints credential values or sends provider requests. The check cannot verify key validity, database connectivity, webhook delivery or capture settings.
 
-Use separate values for the API secret, webhook secret, and three application secrets. New sessions require all five, the key ID, a MongoDB URI, a delivery prefix and HTTPS storefront origins in production. The backend still accepts signed events for existing orders when new sales are disabled. It verifies the [original webhook body](https://razorpay.com/docs/webhooks/validate-test/) and stores a digest instead of the full event. Staff retries reuse the [provider refund key](https://razorpay.com/docs/api/refunds/normal-refunds-idempotent/).
+**Hosted checkout is test-only.** The browser and server reject new checkout sessions with live keys. Use separate values for the test API secret and three application secrets, a test key ID, a MongoDB URI, a delivery prefix and HTTPS storefront origins. At [purecap.cv](https://purecap.cv), add a bottle, enter PIN `560001` and choose **Test payment**. Use Razorpay’s mock bank. Never enter real banking details.
+
+Hosted test sessions use synthetic contact details. They expire after 30 minutes and do not create sales, redeem coupons, send order emails, allocate inventory or enter shipping. The server verifies the signed checkout response and looks up the payment with Razorpay. It reports success only for a matching captured payment. If the window closes before verification, no purchase is recorded. These isolated sessions do not require a webhook.
+
+The separate local order and fulfillment flow requires a distinct webhook secret. The backend still accepts signed events for existing orders when new sales are disabled. It verifies the [original webhook body](https://razorpay.com/docs/webhooks/validate-test/) and stores a digest instead of the full event. Staff retries reuse the [provider refund key](https://razorpay.com/docs/api/refunds/normal-refunds-idempotent/).
 
 The API uses per-process rate limits. Set `TRUST_PROXY_HOPS` for the actual proxy chain. For multiple instances, enforce shared limits at the hosting edge and monitor failed payments and webhook retries. Browser cookie operations require the configured origin in production. Avoid storing credentials in the frontend or in source control.
 
@@ -132,7 +136,7 @@ After restore, keep checkout, mail and background jobs offline while comparing t
 
 ## Deployment
 
-Super admins can check payment, delivery and email settings in **Admin → Overview → Store configuration**. The indicators check configuration only. For test checkout, use matching Razorpay test keys and a dedicated webhook secret in the hosting environment and the Razorpay test dashboard. The webhook URL is `https://purecap.cv/api/webhooks/payments/razorpay`. Enable `payment.captured`, `order.paid`, `payment.failed`, `refund.processed` and `refund.failed`. Redeploy after changes, then verify signed delivery and a test payment before accepting orders.
+Super admins can check payment, delivery and email settings in **Admin → Overview → Store configuration**. The indicators check configuration only. A missing webhook secret disables webhook processing. Enabling real sales requires a separate release and an end-to-end review of checkout, webhooks, capture, notifications and fulfillment.
 
 - For split hosting, use `frontend/` on Vercel and `backend/` on Render. Set `NEXT_PUBLIC_API_BASE_URL` to the API URL including `/api`, `NEXT_PUBLIC_SITE_URL` to the storefront origin and `FRONTEND_ORIGIN` to the allowed storefront origin. Use same-site domains or a same-origin proxy for cookies.
 - The root `vercel.json` also describes a combined deployment. Leave the public API URL unset for same-origin `/api` requests. The server prefers `BACKEND_API_URL` when supplied. Set `NEXT_PUBLIC_DEMO_CATALOG=false` for production.
