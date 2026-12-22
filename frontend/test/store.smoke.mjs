@@ -1,44 +1,10 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { createServer } from "node:net";
 import test from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
-import { createApp } from "../../backend/src/app.js";
 import { getConfig } from "../../backend/src/config.js";
+import { startStore } from "./local-store.mjs";
 
 test("built storefront and Markdown routes use the isolated demo API", { timeout: 180000 }, async (t) => {
-  const host = "127.0.0.1";
-  const api = createApp(getConfig({ SERVICEABLE_PIN_PREFIXES: "560" })).listen(0, host);
-  await once(api, "listening");
-  t.after(() => api.close());
-  const apiUrl = "http://" + host + ":" + api.address().port + "/api";
-  const socket = createServer().listen(0, host);
-  await once(socket, "listening");
-  const port = String(socket.address().port);
-  const site = "http://" + host + ":" + port;
-  const launch = (...args) => spawn(process.execPath, ["node_modules/next/dist/bin/next", ...args], {
-    windowsHide: true, stdio: "inherit",
-    env: {
-      ...process.env, NEXT_TELEMETRY_DISABLED: "1", NEXT_PUBLIC_API_BASE_URL: apiUrl,
-      NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION: "purecap-smoke-verification",
-      NEXT_PUBLIC_GA_MEASUREMENT_ID: "",
-      NEXT_PUBLIC_SITE_URL: site, BACKEND_API_URL: apiUrl, NEXT_PUBLIC_DEMO_CATALOG: "false",
-    },
-  });
-  try {
-    const build = launch("build");
-    t.after(() => { if (build.exitCode === null) build.kill(); });
-    assert.equal((await once(build, "exit"))[0], 0);
-  } finally {
-    socket.close();
-  }
-  const server = launch("start", "-H", host, "-p", port);
-  t.after(() => server.kill());
-  for (let i = 0; i < 80 && server.exitCode === null; i++) {
-    if ((await fetch(site + "/robots.txt").catch(() => null))?.ok) break;
-    await sleep(250);
-  }
+  const { site } = await startStore(t, getConfig({ SERVICEABLE_PIN_PREFIXES: "560" }));
   const paths = ["/", "/shop", "/products/purecap-one", "/cart", "/checkout", "/account", "/admin/login",
     "/vendor", "/track", "/help", "/login", "/signup", "/about", "/contact", "/how-it-works", "/care",
     "/forgot-password", "/reset-password", `/reset-password?challengeId=${"a".repeat(24)}&token=${"b".repeat(64)}`,
@@ -82,7 +48,7 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
     assert.doesNotMatch(text, /NEXT_HTTP_ERROR_FALLBACK;404|12\+ hours|24-hour cold|25\+ cycles|eliminating accidental exposure/);
     if (path === "/") {
       assert.match(text, /aria-label="Bottle models"/);
-      assert.equal((text.match(/<img [^>]*class="pc-photo"/g) ?? []).length, 2);
+      assert.doesNotMatch(text, /<img [^>]*class="pc-photo"/);
       assert.match(text, /Close Cap/);
       assert.match(text, /href="\/products\/purecap-one"/);
       assert.match(text, /aria-label="Bottle colors"/);
@@ -90,7 +56,7 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
       for (const fruit of ["avocado", "blueberry", "lemon", "strawberry"]) {
         for (const scene of ["orchard", "mobile", "pedestal", "care"]) {
           const asset = fruit + "-" + scene;
-          const initiallyRendered = fruit === "avocado" || scene === "orchard" || scene === "mobile";
+          const initiallyRendered = fruit === "avocado" && (scene === "orchard" || scene === "mobile");
           assert.equal(text.includes("/images/" + asset + ".webp"), initiallyRendered, asset);
           assets.push(asset);
         }

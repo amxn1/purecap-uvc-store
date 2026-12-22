@@ -9,6 +9,8 @@
     "start": "next start",
     "test": "node --experimental-strip-types --test test/store.test.mjs",
     "test:smoke": "node --test test/store.smoke.mjs",
+    "test:dashboards": "node --test test/dashboard.browser.mjs",
+    "test:speed": "node test/home-performance.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -25,6 +27,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/three": "^0.187.0",
+    "playwright-core": "^1.56.1",
     "typescript": "^5.9.0"
   }
 }

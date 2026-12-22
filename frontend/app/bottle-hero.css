@@ -89,6 +89,9 @@
   object-fit: cover;
 }
 .pc-photo[data-active=true], .pc-orchard[data-active=true] { opacity: .94; }
+@starting-style {
+  .pc-photos:has(.pc-orchard[data-active=false]) .pc-orchard[data-active=true] { opacity: 0; }
+}
 
 
 /* Each crop keeps its own shadow. Feather the edges into the studio colour. */

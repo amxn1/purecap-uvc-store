@@ -49,6 +49,8 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       caches.open(CACHE_VERSION).then(async (cache) => {
         const cached = await cache.match(request);
+        // Next build assets have content-hashed URLs. A new build requests new URLs.
+        if (cached && url.pathname.startsWith("/_next/static/")) return cached;
         const networkFetch = fetch(request)
           .then((response) => {
             if (response.ok) {

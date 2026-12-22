@@ -92,8 +92,13 @@ npm --prefix backend test
 npm --prefix frontend test
 npm --prefix frontend run typecheck
 npm --prefix frontend run test:smoke
+npm --prefix frontend run test:dashboards
 npm --prefix frontend run build
 ```
+
+The dashboard suite launches installed Chrome against a local production build and a temporary MongoDB replica set. It checks customer, vendor, restricted staff and super admin access, including refresh, sign-out, feedback, stock reporting and CSV export. It also checks the homepage controls, install assets and offline fallback. Set `BROWSER_CHANNEL=msedge` for installed Microsoft Edge. Run the build-based suites sequentially because they share the Next.js output directory.
+
+Run `npm --prefix frontend run test:speed` to measure the deployed homepage or pass a local URL after `--`. Each width gets three fresh browser contexts without a service worker. Compare median transfer sizes and paint times on the same machine. These short lab runs do not measure field percentiles.
 
 Backend tests use an isolated MongoDB replica set and a simulated Razorpay client. The first run may download a MongoDB binary. The smoke suite builds and starts Next.js with a temporary local demo API, checks storefront and Markdown responses, and stops both services. Run the regular build with your intended API available before starting or deploying the frontend.
 

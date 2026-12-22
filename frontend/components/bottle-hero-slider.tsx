@@ -1,20 +1,32 @@
 "use client";
 
 import Link from "next/link";
+import { preload } from "react-dom";
 import { ArrowLeft, ArrowRight, BatteryCharging, CircleDot, Droplet, Thermometer } from "lucide-react";
-import { useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { money, type HomeContent, type Product } from "@/lib/catalog";
 import { PureCapBottle3D } from "./purecap-bottle-3d";
 import { editions, finishFruit, FloatingFruit, type Fruit } from "./studio-fruit";
 
 function StudioPhoto({ fruit, scene }: { fruit: Fruit; scene: "pedestal" | "care" }) {
+  const host = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      setNear(true);
+      observer.disconnect();
+    }, { rootMargin: "100px" });
+    if (host.current) observer.observe(host.current);
+    return () => observer.disconnect();
+  }, []);
   // Keep the previous photo visible until the selected finish has loaded.
-  const [visible, setVisible] = useState(fruit);
+  const [visible, setVisible] = useState<Fruit | null>(null);
   return (
-    <div className="pc-photos" aria-hidden="true">
-      {editions.filter(({ fruit: name }) => name === fruit || name === visible).map(({ fruit: name }) => (
+    <div className="pc-photos" aria-hidden="true" ref={host}>
+      {near && editions.filter(({ fruit: name }) => name === fruit || name === visible).map(({ fruit: name }) => (
         <img key={name} className="pc-photo" data-active={name === visible} alt=""
-          src={`/images/${name}-${scene}.webp`} loading="lazy" decoding="async"
+          src={`/images/${name}-${scene}.webp`} fetchPriority="low" decoding="async"
           onLoad={() => { if (name === fruit) setVisible(name); }} />
       ))}
     </div>
@@ -48,6 +60,7 @@ function Stepper({ subject, step }: { subject: string; step: (delta: number) => 
 }
 
 export function BottleHeroSlider({ initialProducts, homeContent }: { initialProducts: Product[]; homeContent: HomeContent }) {
+  preload("/images/avocado-bottle.webp", { as: "image", fetchPriority: "high" });
   const cms = homeContent.isDemo ? undefined : homeContent;
   const models = editions.map((edition) => {
     const slug = "purecap-" + edition.name.toLowerCase();
@@ -118,7 +131,7 @@ export function BottleHeroSlider({ initialProducts, homeContent }: { initialProd
           touch.current = null;
           if (Math.abs(dx) > Math.max(55, Math.abs(dy) * 1.5)) showModel(index + (dx > 0 ? -1 : 1));
         }}>
-        <FloatingFruit fruit={fruit} />
+        <FloatingFruit fruit={fruit} previous={previous === null ? undefined : models[previous].fruit} />
         <nav className="model-tabs" aria-label="Bottle models" onKeyDown={(event) => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
           event.preventDefault();

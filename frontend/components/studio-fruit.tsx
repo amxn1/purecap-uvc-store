@@ -18,10 +18,10 @@ export function finishFruit(name: string, fallback: Fruit): Fruit {
 }
 
 // The four corners share a single source photo per finish and viewport.
-export function FloatingFruit({ fruit }: { fruit: Fruit }) {
+export function FloatingFruit({ fruit, previous }: { fruit: Fruit; previous?: Fruit }) {
   return (
     <div className="pc-photos" aria-hidden="true">
-      {editions.map(({ fruit: name }) => (
+      {editions.filter(({ fruit: name }) => name === fruit || name === previous).map(({ fruit: name }) => (
         <div className="pc-orchard" key={name} data-fruit={name} data-active={name === fruit} style={{
           "--orchard": `url(/images/${name}-orchard.webp)`,
           "--orchard-mobile": `url(/images/${name}-mobile.webp)`,
