@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, Eye, EyeOff, KeyRound, MailCheck, ShieldCheck, UserRound } from "lucide-react";
 import { errorMessage, post } from "@/lib/api";
 import { useStore, type Session } from "./store-state";
@@ -17,6 +17,26 @@ const labels: Record<AuthMode, [string, string]> = {
   staff: ["Staff sign-in", "Use your authorized PureCap staff account."],
   vendor: ["Vendor sign-in", "Sign in with the account provided by PureCap."],
 };
+
+export function ResetForm() {
+  const [link, setLink] = useState<{ challengeId: string; token: string }>();
+  useEffect(() => {
+    // Keep old links usable until they expire. Never persist either value.
+    const read = () => {
+      const { hash, search, pathname } = window.location;
+      const params = new URLSearchParams(hash ? hash.slice(1) : search);
+      if (hash || search) window.history.replaceState(null, "", pathname);
+      setLink(previous => !hash && !search && previous ? previous : {
+        challengeId: params.get("challengeId") ?? "", token: params.get("token") ?? "",
+      });
+    };
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
+  if (!link) return <p role="status">Checking reset link…</p>;
+  return <AuthForm mode="reset-password" resetChallenge={link.challengeId} resetToken={link.token} />;
+}
 
 export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode: AuthMode; resetChallenge?: string; resetToken?: string }) {
   const [title, description] = labels[mode];
@@ -92,7 +112,7 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
       <h1>{challengeId ? "Check your email" : title}</h1>
       <p>{challengeId ? "Enter the six-digit verification code sent to your email." : description}</p>
     </div>
-    <form className="stack-form" onSubmit={submit}>
+    <form method="post" className="stack-form" onSubmit={submit}>
       {challengeId ? <label>Verification code<input name="otp" autoComplete="one-time-code" inputMode="numeric" required pattern="[0-9]{6}" maxLength={6} /></label> : <>
         {mode === "signup" && <label>Name<input name="name" autoComplete="name" maxLength={100} required /></label>}
         {mode !== "reset-password" && <label>Email<input type="email" name="email" autoComplete="email" required /></label>}

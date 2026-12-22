@@ -535,7 +535,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
           {canFulfill(order) && order.fulfillmentStatus === "pending" && canProcess && <button type="button" className="button" disabled={working}
             onClick={() => change("PATCH", `/admin/orders/${orderId}/status`, { status: "processing" }, "Order moved to processing.")}>Move to processing</button>}
           {canFulfill(order) && order.fulfillmentStatus === "processing" && canShip && <details className="admin-tools"><summary>Record shipment</summary>
-            <form className="stack-form" onSubmit={ship}>
+            <form method="post" className="stack-form" onSubmit={ship}>
               <label>Carrier<input name="carrier" maxLength={100} required /></label>
               <label>Tracking ID<input name="trackingId" maxLength={160} required /></label>
               <label>Tracking URL<input name="trackingUrl" type="url" placeholder="https://" /></label>
@@ -670,7 +670,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
             <section className="panel">
               <h2>Add bottle product</h2>
               <p className="muted">Changes save directly to MongoDB and update the storefront.</p>
-              <form className="stack-form" onSubmit={createProduct}>
+              <form method="post" className="stack-form" onSubmit={createProduct}>
                 <div className="two-columns">
                   <label>Product name<input name="title" placeholder="PureCap Terra" required maxLength={120} /></label>
                   <label>URL slug (optional)<input name="slug" placeholder="purecap-terra" maxLength={100} /></label>
@@ -702,7 +702,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
             <section className="panel admin-tools">
               <h2>Bulk media upload (Cloudinary)</h2>
               <p className="muted">Validate JPEG/PNG/WebP/AVIF files up to 10 MB via signed uploads and review per-file results.</p>
-              <form className="stack-form" onSubmit={uploadMedia}>
+              <form method="post" className="stack-form" onSubmit={uploadMedia}>
                 <label>Image files<input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple required /></label>
                 <button className="button secondary" disabled={uploadingMedia}>
                   <Upload size={16} aria-hidden="true" /> {uploadingMedia ? "Uploading…" : "Upload selected images"}
@@ -989,7 +989,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                   {lot.vendorReport && <p>Vendor report: {lot.vendorReport.quantity} units available to supply · {new Date(lot.vendorReport.at).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}</p>}
                   {isSuperAdmin && vendors.error && <p role="alert">{vendors.error}</p>}
                   {isSuperAdmin && vendors.data && (
-                    <form className="admin-filter" key={lot.vendorId ?? "unassigned"} onSubmit={event => {
+                    <form method="post" className="admin-filter" key={lot.vendorId ?? "unassigned"} onSubmit={event => {
                       event.preventDefault();
                       const vendorId = String(new FormData(event.currentTarget).get("vendorId") || "") || null;
                       void change("PUT", `/admin/inventory/${lot.id}/vendor`, { vendorId }, "Vendor assignment saved.");
@@ -1038,7 +1038,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
           {canWriteCoupons && (
             <section className="panel">
               <h2>Create coupon</h2>
-              <form className="stack-form" onSubmit={(e) => {
+              <form method="post" className="stack-form" onSubmit={(e) => {
                 e.preventDefault();
                 const f = new FormData(e.currentTarget);
                 const usageLimitRaw = String(f.get("usageLimit") || "").trim();
@@ -1139,7 +1139,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
           {canWriteSupport && (
             <section className="panel">
               <h2>Create support / return case</h2>
-              <form className="stack-form" onSubmit={(e) => {
+              <form method="post" className="stack-form" onSubmit={(e) => {
                 e.preventDefault();
                 const f = new FormData(e.currentTarget);
                 const orderRefId = String(f.get("orderId") || "").trim();
@@ -1298,7 +1298,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
         {section === "staff" && <>
           <section className="panel">
             <h2>Provision staff account</h2>
-            <form className="stack-form" onSubmit={(e) => {
+            <form method="post" className="stack-form" onSubmit={(e) => {
               e.preventDefault();
               const f = new FormData(e.currentTarget);
               const selectedPermissions = f.getAll("permissions").map(String);
@@ -1393,7 +1393,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                 <strong>{subscribersResult.data.totalSubscribed}</strong> opted-in subscriber(s) · {subscribersResult.data.totalUnsubscribed} unsubscribed
               </p>
             )}
-            <form className="stack-form" style={{ marginTop: "12px", maxWidth: "560px" }} onSubmit={sendProductAnnouncement}>
+            <form method="post" className="stack-form" style={{ marginTop: "12px", maxWidth: "560px" }} onSubmit={sendProductAnnouncement}>
               <label>Email subject<input name="subject" maxLength={140} placeholder="New PureCap Titanium 750 mL is here" required /></label>
               <label>Headline<input name="headline" maxLength={160} placeholder="Meet the newest PureCap bottle" required /></label>
               <label>Featured product slug (optional)<input name="productSlug" maxLength={80} placeholder="purecap-one" /></label>

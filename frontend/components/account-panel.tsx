@@ -136,7 +136,7 @@ export function AccountPanel({ section = "orders", orderId }: { section?: Sectio
         {result.loading && <p role="status">Loading…</p>}
         {result.error && <p className="notice" role="status">{result.error}</p>}
         {message && <p className="notice" role="status">{message}</p>}
-        {section === "feedback" && <form className="stack-form" onSubmit={async event => {
+        {section === "feedback" && <form method="post" className="stack-form" onSubmit={async event => {
           event.preventDefault();
           const form = event.currentTarget;
           const fields = new FormData(form);
@@ -177,7 +177,7 @@ export function AccountPanel({ section = "orders", orderId }: { section?: Sectio
               </div>
             </div>
             {editingAddressId === address.id && (
-              <form className="stack-form" style={{ marginTop: "12px", maxWidth: "460px" }} onSubmit={(e) => saveAddress(address.id, e)}>
+              <form method="post" className="stack-form" style={{ marginTop: "12px", maxWidth: "460px" }} onSubmit={(e) => saveAddress(address.id, e)}>
                 <label>Name<input name="name" defaultValue={address.name} autoComplete="name" maxLength={100} required /></label>
                 <label>Phone<input name="phone" type="tel" defaultValue={address.phone} autoComplete="tel" minLength={6} maxLength={20} required /></label>
                 <label>Address line 1<input name="line1" defaultValue={address.line1} autoComplete="address-line1" maxLength={200} required /></label>
@@ -193,7 +193,7 @@ export function AccountPanel({ section = "orders", orderId }: { section?: Sectio
             )}
           </li>)}</ul> : <p className="muted">No saved addresses.</p>)}
           <details className="account-address-form"><summary><Plus size={18} aria-hidden="true" /> Add an address</summary>
-            <form className="stack-form" onSubmit={addAddress}>
+            <form method="post" className="stack-form" onSubmit={addAddress}>
               <label>Name<input name="name" autoComplete="name" maxLength={100} required /></label>
               <label>Phone<input name="phone" type="tel" autoComplete="tel" minLength={6} maxLength={20} required /></label>
               <label>Address line 1<input name="line1" autoComplete="address-line1" maxLength={200} required /></label>
@@ -210,7 +210,7 @@ export function AccountPanel({ section = "orders", orderId }: { section?: Sectio
           <button type="button" className="text-link bare" disabled={working} onClick={() => change("DELETE", `/account/wishlist/${encodeURIComponent(item.variantId)}`, undefined, "Removed from wishlist.")}>Remove</button>
         </li>)}</ul> : <p className="muted">Your wishlist is empty. <Link className="text-link" href="/shop">Browse bottles</Link></p>)}
         {section === "profile" && (
-          <form key={`${profileData.name}-${Boolean(profileData.marketingOptIn)}`} className="stack-form" style={{ maxWidth: "460px" }} onSubmit={saveProfile}>
+          <form method="post" key={`${profileData.name}-${Boolean(profileData.marketingOptIn)}`} className="stack-form" style={{ maxWidth: "460px" }} onSubmit={saveProfile}>
             <label>Email<input type="email" value={profileData.email} disabled /></label>
             <label>Full name<input name="name" defaultValue={profileData.name} autoComplete="name" minLength={1} maxLength={100} required /></label>
             <label className="consent-checkbox">

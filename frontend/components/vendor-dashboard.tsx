@@ -102,7 +102,7 @@ function StockCard({ lot, token }: { lot: Lot; token: string }) {
     <p>Lot {lot.lotCode} · {lot.kind === "spare" ? "Service spare" : "Sellable"} · {lot.status === "held" ? "On hold" : "Active"}</p>
     <p>PureCap on hand: {lot.onHand}</p>
     <p>{report ? `Last report: ${report.quantity} units on ${new Date(report.at).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}` : "Awaiting your first stock report."}</p>
-    <form className="stack-form" onSubmit={submit}>
+    <form method="post" className="stack-form" onSubmit={submit}>
       <label>Units you can supply<input type="number" name="quantity" min={0} max={100000} step={1} defaultValue={report?.quantity} disabled={busy} required /></label>
       <button className="button small" disabled={busy}>{busy ? "Saving…" : "Save stock report"}</button>
       {message && <p role="status">{message}</p>}

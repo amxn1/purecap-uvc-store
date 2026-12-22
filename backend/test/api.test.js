@@ -6,11 +6,11 @@ import { adminCrudHandlers } from "../src/admin-crud.js";
 import { escapeCsvCell } from "../src/analytics.js";
 import { createApp } from "../src/app.js";
 import { catalogHandlers, demoVariantId } from "../src/catalog.js";
-import { getConfig, paymentsEnabled } from "../src/config.js";
-import { ApiError } from "../src/http.js";
+import { gatewayConfigured, getConfig, paymentsEnabled, webhookConfigured } from "../src/config.js";
+import { ApiError, requestLogger } from "../src/http.js";
 import { AuditEvent, Coupon, Inventory, NotificationJob } from "../src/models/index.js";
 import { dispatchAbandonedCartReminders, dispatchOrderNotification } from "../src/notifications.js";
-import { verifyWebhookSignature } from "../src/razorpay.js";
+import { createRazorpayClient, verifyWebhookSignature } from "../src/razorpay.js";
 import { orderHandlers } from "../src/orders.js";
 
 async function testApi(context, environment = {}) {
@@ -178,6 +178,8 @@ test("CSV escaping neutralizes formulas and new models/handlers enforce boundari
   assert.equal(escapeCsvCell("+1+1"), "'+1+1");
   assert.equal(escapeCsvCell("-10"), "'-10");
   assert.equal(escapeCsvCell("@SUM(A1)"), "'@SUM(A1)");
+  assert.equal(escapeCsvCell("  +1"), "'  +1");
+  assert.equal(escapeCsvCell("＝1"), "'＝1");
   assert.equal(escapeCsvCell('a,"b"'), '"a,""b"""');
 
   // Spare inventory, AuditEvent, and NotificationJob model validation
@@ -302,6 +304,30 @@ test("hosted checkout only permits test keys and rejects reused webhook credenti
     const incomplete = { ...config, razorpayWebhookSecret: secret };
     assert.equal(paymentsEnabled(incomplete), secret === "");
     assert.equal(verifyWebhookSignature(incomplete, raw, signature), false);
+  }
+});
+
+test("every Razorpay provider operation requires a test key even without the optional flag", () => {
+  for (const key of ["", "rzp_test_", "rzp_live_example", "rzp_test_invalid key"]) {
+    const config = getConfig({ RAZORPAY_KEY_ID: key, RAZORPAY_KEY_SECRET: "example", RAZORPAY_WEBHOOK_SECRET: "separate" });
+    assert.equal(gatewayConfigured(config), false);
+    assert.equal(webhookConfigured(config), false);
+    assert.throws(() => createRazorpayClient(config), { code: "PAYMENTS_DISABLED" });
+  }
+});
+
+test("the API logger records route templates without URL parameters or query values", t => {
+  const log = t.mock.method(console, "info", () => {});
+  const env = process.env.NODE_TEST_CONTEXT;
+  try {
+    delete process.env.NODE_TEST_CONTEXT;
+    const req = { method: "GET", route: { path: "/orders/track/:token" }, originalUrl: "/orders/track/private-value?x=private-value" };
+    requestLogger(req, { statusCode: 200, on: (_, finish) => finish() }, () => {});
+    const line = log.mock.calls[0].arguments[0];
+    assert.doesNotMatch(line, /private-value/);
+    assert.equal(JSON.parse(line).route, req.route.path);
+  } finally {
+    if (env !== undefined) process.env.NODE_TEST_CONTEXT = env;
   }
 });
 

@@ -28,7 +28,7 @@ export function GuestTracking({ token }: { token?: string }) {
       {result.loading && <p role="status">Loading shipment status…</p>}
       {result.error && <p className="notice" role="status">{result.error}</p>}
       {result.data && <OrderSummary order={result.data} />}
-    </> : <form className="stack-form" onSubmit={requestLink}>
+    </> : <form method="post" className="stack-form" onSubmit={requestLink}>
       <p>Enter the reference and email from your order to request a private tracking link.</p>
       <label>Order reference<input name="reference" required maxLength={80} /></label>
       <label>Email<input type="email" name="email" required autoComplete="email" /></label>

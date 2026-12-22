@@ -275,7 +275,9 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
         ...request, idempotencyKey: idempotencyRef.current.key,
       }, customer?.accessToken);
 
-      if (!session.keyId.startsWith("rzp_test_") || Boolean(quote.isolated) !== Boolean(session.isolated)) {
+      if (!/^rzp_test_[A-Za-z0-9]+$/.test(session.keyId) || Boolean(quote.isolated) !== Boolean(session.isolated) ||
+          session.amountPaise !== quote.totalPaise || session.currency !== "INR" ||
+          !/^order_[a-zA-Z0-9_-]{1,154}$/.test(session.razorpayOrderId)) {
         throw new Error("Test checkout is unavailable. Refresh the page and try again.");
       }
       const measure = (event: "begin_checkout" | "purchase") => {
@@ -301,6 +303,9 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
         },
         handler: async (rzpResponse: RazorpaySuccess) => {
           try {
+            if (rzpResponse.razorpay_order_id !== session.razorpayOrderId) {
+              throw new Error("The payment does not match this test session.");
+            }
             const verify = () => post<VerifiedOrder>("/checkout/verify", {
               orderId: session.orderId,
               razorpayOrderId: rzpResponse.razorpay_order_id,
@@ -311,6 +316,9 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
             for (let attempt = 0; verified.isolated && verified.paymentStatus === "pending" && attempt < 4; attempt++) {
               await new Promise(resolve => window.setTimeout(resolve, 1500));
               verified = (await verify()).data;
+            }
+            if (Boolean(verified.isolated) !== Boolean(session.isolated) || verified.reference !== session.reference) {
+              throw new Error("The payment confirmation does not match this test session.");
             }
             if (verified.isolated) {
               idempotencyRef.current = { details: "", key: "" };
@@ -389,7 +397,7 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
     );
   }
 
-  const canPay = Boolean(quote?.serviceable && quote.paymentsEnabled && !isDemoOnly &&
+  const canPay = Boolean(quote?.serviceable && quote.paymentsEnabled && quote.testMode === true && !isDemoOnly &&
     !busy && pinCode === pinInput.trim() && couponCode === couponInput.trim());
 
   return <PurchaseStudio checkout={checkout}>
@@ -404,7 +412,7 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
       <h1>{checkout ? "Checkout" : "Your cart"}</h1>
       <div className="purchase-grid">
         {checkout ? <section className="purchase-card purchase-delivery"><h2>Delivery</h2><p>Enter your PIN code to check availability and shipping costs.</p>
-          <form className="purchase-fields" onSubmit={submitQuote}>
+          <form method="post" className="purchase-fields" onSubmit={submitQuote}>
             <label>Delivery PIN code<input name="pinCode" inputMode="numeric" autoComplete="postal-code" pattern="[1-9][0-9]{5}" maxLength={6} value={pinInput} onChange={(e) => { setPinInput(e.target.value); setQuote(null); setMessage(""); setPayMessage(""); }} placeholder="6-digit PIN" required /></label>
             <label>Coupon code <input name="couponCode" autoComplete="off" maxLength={32} value={couponInput} onChange={(e) => { setCouponInput(e.target.value); setQuote(null); setMessage(""); setPayMessage(""); }} placeholder="Optional" /></label>
             <button className="button secondary field-wide" disabled={busy}>{busy ? "Checking…" : "Check delivery and total"}</button>
@@ -413,7 +421,7 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
           {quote?.serviceable && <p className="notice">Standard delivery is available for PIN {pinCode}.</p>}
 
           <hr />
-          {quote?.isolated ? <form id="checkout-pay-form" onSubmit={placeOrder}>
+          {quote?.isolated ? <form method="post" id="checkout-pay-form" onSubmit={placeOrder}>
             <h2>Try Razorpay</h2>
             <p>Use Netbanking and choose a bank, then select Success or Failure on the test page. No shipping address or real banking details are needed.</p>
             <p className="notice">This test leaves your cart unchanged. No order will ship.</p>
@@ -441,7 +449,7 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
               </select>
             </label>
           )}
-          <form id="checkout-pay-form" key={selectedAddress?.id ?? "guest"} className="purchase-fields" onSubmit={placeOrder}>
+          <form method="post" id="checkout-pay-form" key={selectedAddress?.id ?? "guest"} className="purchase-fields" onSubmit={placeOrder}>
             {!customer && (
               <label className="field-wide">Email for order updates<input name="guestEmail" type="email" autoComplete="email" required /></label>
             )}
@@ -487,7 +495,7 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
                   <p className="notice"><LockKeyhole size={17} /> Preview catalog items cannot be purchased. Seed or select live store products.</p>
                   <button className="button" disabled>Pay &amp; place order</button>
                 </>
-              ) : quote && !quote.paymentsEnabled ? (
+              ) : quote && (!quote.paymentsEnabled || quote.testMode !== true) ? (
                 <>
                   <p className="notice"><LockKeyhole size={17} /> Online payments are unavailable on this server.</p>
                   <button className="button" disabled>Pay &amp; place order</button>

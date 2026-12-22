@@ -41,7 +41,7 @@ export function ReviewPanel({ product, reviews }: { product: Product; reviews: R
     {!product.isDemo && (customer ? <details>
       <summary>Write a review</summary>
       <p>Reviews are available after delivery of an eligible order.</p>
-      <form className="stack-form" onSubmit={submit}>
+      <form method="post" className="stack-form" onSubmit={submit}>
         <label>Rating<select name="rating" required defaultValue=""><option value="" disabled>Choose a rating</option>{[5, 4, 3, 2, 1].map((rating) => <option key={rating}>{rating}</option>)}</select></label>
         <label>Your review<textarea name="text" rows={4} required maxLength={1800} /></label>
         <button className="button" disabled={busy}>Submit for review</button>

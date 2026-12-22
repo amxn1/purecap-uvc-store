@@ -6,6 +6,7 @@ import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { authConfigured } from "./config.js";
+import { limitIdentity } from "./auth-limits.js";
 import { ApiError, objectId, rateLimitHandler, send } from "./http.js";
 import { assertDeliveryReady, sendMail } from "./mail.js";
 import { AuthChallenge, NewsletterSubscriber, RefreshSession, User } from "./models/index.js";
@@ -101,7 +102,8 @@ async function sendCode(config, challenge, secret, toEmail) {
   const isReset = challenge.purpose === "reset-password";
   const subject = isReset ? "Reset your PureCap password" : "Your PureCap verification code";
   if (isReset) {
-    const resetUrl = `${config.frontendOrigin}/reset-password?challengeId=${encodeURIComponent(String(challenge.id))}&token=${encodeURIComponent(secret)}`;
+    // Fragments stay in the browser and out of HTTP request URLs and edge logs.
+    const resetUrl = `${config.frontendOrigin}/reset-password#challengeId=${encodeURIComponent(String(challenge.id))}&token=${encodeURIComponent(secret)}`;
     const text = `Reset your PureCap password (link expires in 15 minutes):\n${resetUrl}`;
     const html = `<div style="font-family:Poppins,system-ui,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#172a22;">
       <h2 style="margin:0 0 12px;">Reset your PureCap password</h2>
@@ -145,7 +147,7 @@ function readToken(token, config, audience, type) {
   try {
     const secret = type === "access" ? config.accessSecret : config.refreshSecret;
     const payload = jwt.verify(token, secret, { algorithms: ["HS256"], audience, issuer });
-    if (payload.type !== type || !objectId.safeParse(payload.sub).success ||
+    if (payload.type !== type || !Number.isSafeInteger(payload.exp) || !objectId.safeParse(payload.sub).success ||
         !objectId.safeParse(payload.sid).success) {
       throw authError();
     }
@@ -213,7 +215,7 @@ export function requireRole(config, audience) {
       RefreshSession.exists(activeSession(payload, audience)),
       activeUser(payload.sub, audience)
     ]);
-    if (!session) throw authError();
+    if (!session || user.role !== payload.role) throw authError();
     req.user = user;
     next();
   };
@@ -307,6 +309,7 @@ export function customerAuth(config) {
     const input = signup.parse(req.body);
     assertAuthReady(config);
     assertDeliveryReady(config);
+    await limitIdentity(config, "signup", input.email, 5, res);
     let user;
     const passwordHash = await bcrypt.hash(input.password, passwordCost);
     try {
@@ -338,6 +341,7 @@ export function customerAuth(config) {
     const input = credentials.parse(req.body);
     assertAuthReady(config);
     assertDeliveryReady(config);
+    await limitIdentity(config, "customer-login", input.email, 10, res);
     const user = await authenticatePassword(input, "customer");
     const challenge = makeChallenge(config, user, "login");
     await deliver(config, challenge, user.email);
@@ -382,6 +386,7 @@ export function customerAuth(config) {
     const user = original.userId
       ? await User.findOne({ _id: original.userId, accountType: "customer", blockedAt: null })
       : null;
+    if (user) await limitIdentity(config, "resend", user.email, 5, res);
     const challenge = makeChallenge(config, user, original.purpose);
     await deliver(config, challenge, user?.email);
     return send(res, challenge.response, { status: 202 });
@@ -390,6 +395,7 @@ export function customerAuth(config) {
     const input = z.object({ email }).strict().parse(req.body);
     assertAuthReady(config);
     assertDeliveryReady(config);
+    await limitIdentity(config, "recovery", input.email, 5, res);
     const user = await User.findOne({ email: input.email, accountType: "customer", blockedAt: null });
     const challenge = makeChallenge(config, user, "reset-password");
     await deliver(config, challenge, user?.email);
@@ -398,17 +404,17 @@ export function customerAuth(config) {
   router.post("/reset-password", limit, async (req, res) => {
     const input = resetSchema.parse(req.body);
     assertAuthReady(config);
-    const updatedHash = await bcrypt.hash(input.password, passwordCost);
     const challenge = await consume(config, input.challengeId, input.token, ["reset-password"]);
+    const updatedHash = await bcrypt.hash(input.password, passwordCost);
     const userId = challenge.userId;
-    const result = await User.updateOne({ _id: userId, accountType: "customer", blockedAt: null },
-      { $set: { passwordHash: updatedHash } });
-    if (!result.matchedCount) throw authError();
-    const now = new Date();
-    await Promise.all([
-      RefreshSession.updateMany({ userId, revokedAt: null }, { $set: { revokedAt: now } }),
-      AuthChallenge.updateMany({ userId, consumedAt: null }, { $set: { consumedAt: now } })
-    ]);
+    await mongoose.connection.transaction(async session => {
+      const result = await User.updateOne({ _id: userId, accountType: "customer", blockedAt: null },
+        { $set: { passwordHash: updatedHash } }, { session });
+      if (!result.matchedCount) throw authError();
+      const now = new Date();
+      await RefreshSession.updateMany({ userId, revokedAt: null }, { $set: { revokedAt: now } }, { session });
+      await AuthChallenge.updateMany({ userId, consumedAt: null }, { $set: { consumedAt: now } }, { session });
+    });
     return res.sendStatus(204);
   });
   refreshHandlers(router, config, "customer");
@@ -421,6 +427,7 @@ export function staffAuth(config) {
   router.post("/login", requireOrigin(config), authLimiter(), async (req, res) => {
     const input = credentials.parse(req.body);
     assertAuthReady(config);
+    await limitIdentity(config, "staff-login", input.email, 10, res);
     const candidate = await authenticatePassword(input, "staff");
     const user = await activeUser(candidate._id, "staff");
     return startSession(config, res, user, "staff");

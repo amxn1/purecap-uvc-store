@@ -35,7 +35,7 @@ export function Subscribe({ unsubscribe = false }: { unsubscribe?: boolean }) {
     } catch (error) { setMessage(errorMessage(error)); }
     finally { setBusy(false); }
   }
-  return <form className="subscribe" onSubmit={submit}>
+  return <form method="post" className="subscribe" onSubmit={submit}>
     {unsubscribe ? (
       urlToken
         ? <label>Unsubscribe token<input name="token" value={urlToken} onChange={(e) => setUrlToken(e.target.value)} required /></label>

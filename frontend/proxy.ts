@@ -1,5 +1,6 @@
 import { apiBaseUrl } from "./lib/api-base";
 import { NextResponse, type NextRequest } from "next/server";
+import { pagePolicy } from "./lib/content-policy";
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "https://purecap.cv";
 
@@ -175,7 +176,15 @@ export async function proxy(request: NextRequest) {
     );
   }
 
-  const response = NextResponse.next();
+  // The analytics document uses its own restricted script and framing policy.
+  if (pathname === "/metrics.html") return NextResponse.next();
+  const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(18))).toString("base64");
+  const policy = pagePolicy(nonce);
+  const headers = new Headers(request.headers);
+  headers.set("Content-Security-Policy", policy);
+  headers.set("x-nonce", nonce);
+  const response = NextResponse.next({ request: { headers } });
+  response.headers.set("Content-Security-Policy", policy);
   response.headers.append("Vary", "Accept");
   return response;
 }

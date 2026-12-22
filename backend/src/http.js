@@ -23,7 +23,8 @@ export function requestLogger(req, res, next) {
       level: res.statusCode >= 500 ? "error" : "info",
       requestId: req.requestId,
       method: req.method,
-      path: req.originalUrl.split("?")[0].replace(/(\/orders\/track\/).+/, "$1[redacted]"),
+      // Never log raw request URLs, including tokens and unrecognized paths.
+      route: req.route?.path ?? "[unmatched]",
       status: res.statusCode,
       durationMs: Date.now() - start
     }));

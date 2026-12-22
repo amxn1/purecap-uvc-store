@@ -1,10 +1,12 @@
+const testKey = /^rzp_test_[A-Za-z0-9]+$/;
+
 function integer(value, fallback) {
   return value === undefined || value === "" ? fallback : Number(value);
 }
 
 export function getConfig(env = process.env) {
   const production = env.NODE_ENV === "production";
-  if (env.RAZORPAY_TEST_ONLY === "true" && !/^rzp_test_[A-Za-z0-9]+$/.test(env.RAZORPAY_KEY_ID || "")) {
+  if (env.RAZORPAY_TEST_ONLY === "true" && !testKey.test(env.RAZORPAY_KEY_ID || "")) {
     throw new Error("Test checkout requires a Razorpay test key.");
   }
   const rawOrigins = (env.FRONTEND_ORIGIN || env.CLIENT_URL || "http://localhost:3000")
@@ -56,30 +58,29 @@ export function getConfig(env = process.env) {
 }
 
 export function gatewayConfigured(config) {
-  return Boolean(config.razorpayKeyId.trim() && config.razorpayKeySecret.trim());
+  return testKey.test(config.razorpayKeyId) && Boolean(config.razorpayKeySecret.trim()) &&
+    ![config.accessSecret, config.refreshSecret, config.challengeSecret].includes(config.razorpayKeySecret);
 }
 
 export function webhookConfigured(config) {
-  return Boolean(config.razorpayWebhookSecret.trim() &&
+  return Boolean(testKey.test(config.razorpayKeyId) && config.razorpayWebhookSecret.trim() &&
     ![config.razorpayKeySecret, config.accessSecret, config.refreshSecret, config.challengeSecret]
       .includes(config.razorpayWebhookSecret));
 }
 
-// Only new orders depend on every checkout prerequisite. Disabling sales
-// must never prevent signed events or refunds for previous transactions.
+// Reconciliation is independent of checkout availability, but also test-only.
 export function isolatedTestCheckout(config) {
-  return config.production && /^rzp_test_[A-Za-z0-9]+$/.test(config.razorpayKeyId);
+  return config.production && testKey.test(config.razorpayKeyId);
 }
 
 export function paymentsEnabled(config) {
   // PureCap is pre-launch. Never start a payment using a live key.
-  if (!config.razorpayKeyId.startsWith("rzp_test_")) return false;
+  if (!gatewayConfigured(config)) return false;
   const ready = config.production
     ? isolatedTestCheckout(config) && (!config.razorpayWebhookSecret || webhookConfigured(config))
     : webhookConfigured(config);
   return Boolean(config.mongoUri && config.pinPrefixes.length && authConfigured(config) &&
-    gatewayConfigured(config) && ready &&
-    ![config.accessSecret, config.refreshSecret, config.challengeSecret].includes(config.razorpayKeySecret) &&
+    ready &&
     (!config.production || config.frontendOrigins.every((origin) => origin.startsWith("https://"))));
 }
 

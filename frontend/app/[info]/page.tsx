@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -129,6 +130,7 @@ export async function generateMetadata({ params }: { params: Promise<{ info: str
 }
 
 export default async function InfoPage({ params }: { params: Promise<{ info: string }> }) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   const { info } = await params;
   const article = articles[info];
   if (!article) notFound();
@@ -169,8 +171,8 @@ export default async function InfoPage({ params }: { params: Promise<{ info: str
       : null;
 
   return <section className="container page-section articles">
-    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd).replace(/</g, "\\u003c") }} />
-    {extraJsonLd && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(extraJsonLd).replace(/</g, "\\u003c") }} />}
+    <script nonce={nonce} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd).replace(/</g, "\\u003c") }} />
+    {extraJsonLd && <script nonce={nonce} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(extraJsonLd).replace(/</g, "\\u003c") }} />}
     <div className="page-intro"><h1>{article.title}</h1><p>{article.description}</p></div>
     {info === "unsubscribe" ? <div className="panel"><Subscribe unsubscribe /></div> : <div className="support-cards">{article.sections.map(([heading, body]) => <article className="panel" key={heading}><h2>{heading}</h2><p>{body}</p></article>)}</div>}
     <div className="button-row"><Link className="button secondary" href={info === "help" ? "/track" : "/help"}>{info === "help" ? "Track an order" : "Get help"} <ArrowRight size={16} /></Link><Link className="text-link" href="/shop">Browse bottles</Link></div>

@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -40,6 +41,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function ProductPage({ params, searchParams }: Props) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   const { slug } = await params;
   const product = await getProduct(slug);
   if (!product) notFound();
@@ -86,8 +88,8 @@ export default async function ProductPage({ params, searchParams }: Props) {
     ],
   };
   return <div className="container page-section commerce-product">
-    {!product.isDemo && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(data).replace(/</g, "\\u003c") }} />}
-    {!product.isDemo && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd).replace(/</g, "\\u003c") }} />}
+    {!product.isDemo && <script nonce={nonce} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(data).replace(/</g, "\\u003c") }} />}
+    {!product.isDemo && <script nonce={nonce} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd).replace(/</g, "\\u003c") }} />}
     <nav aria-label="Breadcrumb" className="breadcrumbs">
       <Link href="/">Home</Link><ChevronRight size={14} aria-hidden="true" />
       <Link href="/shop">Shop</Link><ChevronRight size={14} aria-hidden="true" />

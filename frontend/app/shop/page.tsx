@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { ArrowUpRight, SearchX, Sun } from "lucide-react";
@@ -27,6 +28,7 @@ export const metadata: Metadata = {
 type Search = Record<string, string | string[] | undefined>;
 
 export default async function Shop({ searchParams }: { searchParams: Promise<Search> }) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   const input = await searchParams;
   const value = (key: string) => typeof input[key] === "string" ? input[key] : "";
   const query = new URLSearchParams({ limit: "12" });
@@ -64,7 +66,7 @@ export default async function Shop({ searchParams }: { searchParams: Promise<Sea
     },
   };
   return <section className="container page-section commerce-shop">
-    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(collectionJsonLd).replace(/</g, "\\u003c") }} />
+    <script nonce={nonce} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(collectionJsonLd).replace(/</g, "\\u003c") }} />
     <header className="collection-cover">
       <p><Sun size={17} aria-hidden /> Insulated UV-C bottles</p>
       <h1>The collection</h1>

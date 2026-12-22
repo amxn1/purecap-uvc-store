@@ -1,6 +1,6 @@
+import { headers } from "next/headers";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { connection } from "next/server";
 import { BottleHeroSlider } from "@/components/bottle-hero-slider";
 import { getHomeContent, listProducts, money } from "@/lib/catalog";
 
@@ -43,8 +43,7 @@ export const metadata: Metadata = {
 };
 
 export default async function Home() {
-  // Resolve the deployed backend at request time, while allowing public data reuse.
-  await connection();
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   const [{ data }, homeContent] = await Promise.all([
     listProducts("sort=featured&limit=8", "homepage"),
     getHomeContent(),
@@ -90,8 +89,8 @@ export default async function Home() {
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(itemListJsonLd).replace(/</g, "\\u003c") }} />
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd).replace(/</g, "\\u003c") }} />
+      <script nonce={nonce} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(itemListJsonLd).replace(/</g, "\\u003c") }} />
+      <script nonce={nonce} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd).replace(/</g, "\\u003c") }} />
 
       <BottleHeroSlider initialProducts={data} homeContent={homeContent} />
 

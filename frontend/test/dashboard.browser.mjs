@@ -127,6 +127,82 @@ test("dashboard browser checks on a disposable store", { timeout: 360000 }, asyn
     assert.deepEqual(errors, []);
   });
 
+  await t.test("isolated checkout only opens the mock Razorpay script for a matching test session", async t => {
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    const session = { reference: "TEST-example", isolated: true, currency: "INR", amountPaise: 299900,
+      keyId: "rzp_live_example", orderId: "example", razorpayOrderId: "order_example" };
+    let verified = 0;
+    await context.route("**/*", route => {
+      const url = route.request().url();
+      if (url === "https://checkout.razorpay.com/v1/checkout.js") {
+        return route.fulfill({ contentType: "application/javascript", body: `
+          window.Razorpay = class {
+            constructor(options) { this.options = options; }
+            on() {}
+            open() {
+              window.testKeyUsed = this.options.key;
+              this.options.handler({ razorpay_order_id: this.options.order_id,
+                razorpay_payment_id: "pay_example", razorpay_signature: "stub" });
+            }
+          };` });
+      }
+      if (url.startsWith(apiUrl + "/checkout/")) {
+        const headers = { "Access-Control-Allow-Origin": site, "Access-Control-Allow-Credentials": "true",
+          "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Allow-Methods": "POST" };
+        if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+        const reply = data => route.fulfill({ headers, json: { data } });
+        if (url.endsWith("/quote")) return reply({ serviceable: true, paymentsEnabled: true, testMode: true,
+          isolated: true, currency: "INR", subtotalPaise: 299900, shippingPaise: 0, totalPaise: 299900 });
+        if (url.endsWith("/session")) return reply(session);
+        if (url.endsWith("/verify")) {
+          verified++;
+          return reply({ reference: session.reference, paymentStatus: "paid", isolated: true });
+        }
+      }
+      return [site, new URL(apiUrl).origin].includes(new URL(url).origin) ? route.continue() : route.abort();
+    });
+    await page.goto(site + "/products/purecap-one");
+    await page.getByRole("button", { name: "Decline", exact: true }).click();
+    await page.getByRole("button", { name: "Add to cart", exact: true }).first().click();
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem("purecap.guest-cart.v1") || "[]").length);
+    await page.goto(site + "/checkout");
+    await page.getByRole("textbox", { name: "Delivery PIN code" }).fill("560001");
+    const pay = page.getByRole("button", { name: /Test payment/ });
+    await pay.click();
+    await page.getByText(/Test checkout is unavailable/).waitFor();
+    assert.equal(await page.evaluate(() => window.testKeyUsed), undefined);
+    assert.equal(verified, 0);
+    session.keyId = "rzp_test_example";
+    await pay.click();
+    await page.getByRole("heading", { name: "Test payment successful" }).waitFor();
+    assert.equal(await page.evaluate(() => window.testKeyUsed), session.keyId);
+    assert.equal(verified, 1);
+  });
+
+  await t.test("recovery links stay out of browser history and page requests", async t => {
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    const path = site + "/reset-password";
+    const token = secret() + secret().slice(0, 16);
+    const args = "challengeId=" + "a".repeat(24) + "&token=" + token;
+    const requests = [];
+    page.on("request", request => requests.push(request.url()));
+    await page.goto(path + "#" + args);
+    const password = page.locator('form[method="post"] input[autocomplete="new-password"]');
+    await password.waitFor();
+    assert.equal(page.url(), path);
+    assert.ok(!requests.some(url => url.includes(token)));
+    await page.reload();
+    await page.getByRole("heading", { name: "Request a new reset link" }).waitFor();
+    await page.goto(path + "?" + args);
+    await password.waitFor();
+    assert.equal(page.url(), path);
+  });
+
   await t.test("Google tag needs consent, omits query strings and stops on opt-out", async t => {
     const context = await browser.newContext({ serviceWorkers: "block" });
     t.after(() => context.close());

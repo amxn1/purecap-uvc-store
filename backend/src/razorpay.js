@@ -1,4 +1,4 @@
-import { webhookConfigured } from "./config.js";
+import { gatewayConfigured, webhookConfigured } from "./config.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { ApiError } from "./http.js";
 
@@ -12,6 +12,9 @@ function safeEqualHex(aHex, bHex) {
 }
 
 export function createRazorpayClient(config) {
+  if (!gatewayConfigured(config)) {
+    throw new ApiError(503, "PAYMENTS_DISABLED", "Razorpay test mode is unavailable.");
+  }
   if (config.razorpayClient) return config.razorpayClient;
 
   const authHeader = `Basic ${Buffer.from(`${config.razorpayKeyId}:${config.razorpayKeySecret}`).toString("base64")}`;

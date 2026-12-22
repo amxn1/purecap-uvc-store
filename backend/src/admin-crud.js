@@ -125,7 +125,7 @@ const homeSchema = z.object({
 const staffCreate = z.object({
   name: z.string().trim().min(1).max(100),
   email: z.string().trim().toLowerCase().email().max(254),
-  password: z.string().min(8).max(72),
+  password: z.string().min(8).max(72).refine(value => Buffer.byteLength(value, "utf8") <= 72, "Use at most 72 password bytes."),
   role: z.enum(["staff", "super_admin", "vendor"]).default("staff"),
   permissions: z.array(z.string().trim().max(50)).default(["orders:read", "catalog:read", "inventory:read"]),
 }).strict();
@@ -488,7 +488,7 @@ export function adminCrudHandlers(config) {
     async patchStaff(req, res) {
       assertDbReady();
       const input = staffPatch.parse(req.body);
-      if (req.params.id === String(req.user._id)) {
+      if (req.params.id.toLowerCase() === String(req.user._id)) {
         if (input.blocked === true) {
           throw new ApiError(409, "SELF_ACTION_FORBIDDEN", "You cannot block your own super admin account.");
         }
@@ -503,11 +503,15 @@ export function adminCrudHandlers(config) {
       };
       const filter = { _id: req.params.id, accountType: "staff" };
       if (input.role !== undefined || input.permissions !== undefined) filter.role = { $ne: "vendor" };
-      const updated = await User.findOneAndUpdate(filter, { $set: update }, { returnDocument: "after" }).lean();
-      if (!updated) throw new ApiError(404, "USER_NOT_FOUND", "Staff member not found.");
-      if (input.blocked) {
-        await RefreshSession.updateMany({ userId: updated._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
-      }
+      const updated = await mongoose.connection.transaction(async session => {
+        const staff = await User.findOneAndUpdate(filter, { $set: update }, { returnDocument: "after", session }).lean();
+        if (!staff) throw new ApiError(404, "USER_NOT_FOUND", "Staff member not found.");
+        if (input.blocked || input.role !== undefined || input.permissions !== undefined) {
+          await RefreshSession.updateMany({ userId: staff._id, revokedAt: null },
+            { $set: { revokedAt: new Date() } }, { session });
+        }
+        return staff;
+      });
       await recordAudit(req, { action: "staff.update", targetType: "User", targetId: updated._id, metadata: { fields: Object.keys(input), role: updated.role, blocked: Boolean(updated.blockedAt) } });
       return send(res, { id: String(updated._id), role: updated.role, permissions: updated.permissions || [], blocked: Boolean(updated.blockedAt) });
     },

@@ -65,7 +65,9 @@ Hosted test sessions use synthetic contact details. They expire after 30 minutes
 
 The separate local order and fulfillment flow requires a distinct webhook secret. The backend still accepts signed events for existing orders when new sales are disabled. It verifies the [original webhook body](https://razorpay.com/docs/webhooks/validate-test/) and stores a digest instead of the full event. Staff retries reuse the [provider refund key](https://razorpay.com/docs/api/refunds/normal-refunds-idempotent/).
 
-The API uses per-process rate limits. Set `TRUST_PROXY_HOPS` for the actual proxy chain. For multiple instances, enforce shared limits at the hosting edge and monitor failed payments and webhook retries. Browser cookie operations require the configured origin in production. Avoid storing credentials in the frontend or in source control.
+The API combines per-process IP limits with shared MongoDB counters for authentication. Each normalized email has separate 15-minute windows for customer and staff login (10 requests each), signup, recovery and OTP resend (5 each). These counts include successful requests. A 429 response includes `Retry-After`. The `authwindows` collection expires automatically and is excluded from manual snapshots. Set `TRUST_PROXY_HOPS` for the actual proxy chain. Keep general traffic limits at the hosting edge as well. Browser cookie operations require the configured origin in production.
+
+See the [security review](SECURITY-REVIEW.md) for coverage, tests and outstanding operational checks.
 
 ### Restart the configured local Razorpay test store
 

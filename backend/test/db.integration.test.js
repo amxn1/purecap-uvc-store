@@ -10,6 +10,7 @@ import bcrypt from "bcryptjs";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import { createApp } from "../src/app.js";
+import { limitIdentity } from "../src/auth-limits.js";
 import { getConfig } from "../src/config.js";
 import { Coupon, Inventory, NewsletterSubscriber, NotificationJob, Order, PaymentAttempt, Reservation, User } from "../src/models/index.js";
 import { dispatchAbandonedCartReminders } from "../src/notifications.js";
@@ -67,6 +68,25 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
   const ready = await apiFetch("/health/ready");
   assert.equal(ready.status, 200);
   assert.equal((await ready.json()).data.catalogMode, "mongodb");
+
+  await t.test("shared authentication counters respect identity, purpose, expiry and concurrent requests", async t => {
+    const now = 1800000000000;
+    t.mock.method(Date, "now", () => now);
+    const headers = new Headers();
+    const email = "counter@purecap.test";
+    const reserve = (scope = "staff-login") => limitIdentity(config, scope, email, 2, headers);
+    const attempts = await Promise.allSettled([reserve(), reserve(), reserve()]);
+    assert.equal(attempts.filter(r => r.status === "fulfilled").length, 2);
+    assert.equal(attempts.find(r => r.status === "rejected").reason.status, 429);
+    assert.equal(headers.get("retry-after"), "900");
+    await reserve("recovery");
+    await limitIdentity(config, "staff-login", "other@purecap.test", 2, headers);
+    const rows = await mongoose.model("AuthWindow").find().lean();
+    assert.ok(rows.every(row => row.expiresAt.getTime() === now + 900000));
+    assert.doesNotMatch(JSON.stringify(rows), /@purecap/);
+    Date.now.mock.mockImplementation(() => now + 900001);
+    await reserve();
+  });
 
   // Capture development OTP codes logged via console.info
   const capturedOtps = [];
@@ -222,11 +242,25 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
     }))).status, 403);
     assert.equal((await apiFetch("/admin/staff", { headers: { Authorization: `Bearer ${opsToken}` } })).status, 403);
 
+    const opsId = (await createStaff.json()).data.id;
+    const change = await apiFetch("/admin/staff/" + opsId, jsonReq("PATCH", { permissions: ["dashboard:read"] }, adminHeaders));
+    assert.equal(change.status, 200);
+    assert.equal((await apiFetch("/admin/dashboard", { headers: { Authorization: "Bearer " + opsToken } })).status, 401);
+    const stale = extractCookie(opsLogin, "staff_refresh");
+    assert.ok(stale);
+    assert.equal((await apiFetch("/admin/auth/refresh", jsonReq("POST", {}, { Cookie: stale }))).status, 401);
+    const invalidStaff = await apiFetch("/admin/staff", jsonReq("POST", {
+      name: "Test", email: "unused@purecap.test", password: "水".repeat(25)
+    }, adminHeaders));
+    assert.equal(invalidStaff.status, 400);
+
     // Super admin cannot block or demote themselves
     const selfBlock = await apiFetch(`/admin/staff/${rootAdmin._id}`, jsonReq("PATCH", { blocked: true }, adminHeaders));
     assert.equal(selfBlock.status, 409);
     const selfDemote = await apiFetch(`/admin/staff/${rootAdmin._id}`, jsonReq("PATCH", { role: "staff" }, adminHeaders));
     assert.equal(selfDemote.status, 409);
+    assert.equal((await apiFetch("/admin/staff/" + rootAdmin.id.toUpperCase(),
+      jsonReq("PATCH", { blocked: true }, adminHeaders))).status, 409);
 
     // Unsafe product imageUrl schemes/CSS-breaking characters are rejected
     for (const unsafeUrl of ["javascript:alert(1)", 'https://example.com/bottle.webp")', "http://insecure.example/a.jpg"]) {
@@ -527,7 +561,7 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
   });
 
   await t.test("Razorpay checkout, last-unit contention, expired reservations, webhooks, and idempotent refunds", async (t) => {
-    const rzpKeyId = "rzp_test_mock_key";
+    const rzpKeyId = "rzp_test_mockkey";
     const rzpKeySecret = "mock_razorpay_secret_key_12345";
     const rzpWebhookSecret = "mock_webhook_secret_12345";
     let rzpOrderSeq = 0;
@@ -1156,7 +1190,8 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
     assert.equal(link.origin, config.frontendOrigin);
     assert.equal(link.pathname, "/reset-password");
     assert.ok(messages.at(-1).html.includes(link.href));
-    const resetLink = Object.fromEntries(link.searchParams);
+    assert.equal(link.search, "");
+    const resetLink = Object.fromEntries(new URLSearchParams(link.hash.slice(1)));
     assert.match(resetLink.token, /^[a-f0-9]{64}$/);
     const reset = { ...resetLink, password: "ChangedPass123!" };
     assert.equal((await post("reset-password", reset)).status, 204);

@@ -22,6 +22,8 @@ export async function sendMail(config, { to, subject, text, html }) {
   if (config.authDelivery === "resend") {
     const response = await fetch("https://api.resend.com/emails", {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(15000),
       headers: {
         Authorization: `Bearer ${config.emailApiKey}`,
         "Content-Type": "application/json",

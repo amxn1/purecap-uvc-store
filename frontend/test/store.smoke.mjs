@@ -6,11 +6,16 @@ import { startStore } from "./local-store.mjs";
 test("built storefront and Markdown routes use the isolated demo API", { timeout: 180000 }, async (t) => {
   const { site, requestCounts } = await startStore(t, getConfig({ SERVICEABLE_PIN_PREFIXES: "560" }));
   requestCounts.clear();
+  const nonces = new Set();
   for (let i = 0; i < 2; i++) {
     const home = await fetch(site + "/");
     assert.equal(home.status, 200);
+    const nonce = home.headers.get("content-security-policy")?.match(/'nonce-([^']+)'/)?.[1];
+    assert.ok(nonce);
+    nonces.add(nonce);
     await home.text();
   }
+  assert.equal(nonces.size, 2);
   for (const url of ["/api/products?sort=featured&limit=8", "/api/content/home"]) {
     assert.equal(requestCounts.get(url), 1, url);
   }
@@ -31,6 +36,20 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
       assert.equal(response.headers.has("x-powered-by"), false);
     }
     const text = await response.text();
+    if (response.headers.get("content-type")?.includes("text/html") && path !== "/metrics.html") {
+      const csp = response.headers.get("content-security-policy") ?? "";
+      const nonce = csp.match(/'nonce-([^']+)'/)?.[1];
+      assert.ok(nonce, path);
+      assert.doesNotMatch(csp, /script-src [^;]*'unsafe-(inline|eval)'/);
+      assert.match(response.headers.get("strict-transport-security") ?? "", /max-age=31536000/);
+      for (const [script] of text.matchAll(/<script\b[^>]*>/g)) {
+        if (!script.includes(" src=")) assert.ok(script.includes('nonce="' + nonce + '"'), path + " script nonce");
+      }
+    }
+    if (/^\/(cart|checkout|admin|account|vendor|login|signup|forgot-password|reset-password|track|unsubscribe)\b/.test(path)) {
+      assert.match(response.headers.get("cache-control") ?? "", /no-store/, path);
+      assert.equal(response.headers.get("referrer-policy"), "no-referrer", path);
+    }
     if (path === "/sitemap.xml") {
       assert.match(response.headers.get("content-type"), /application\/xml/);
       const urls = Array.from(text.matchAll(/<loc>([^<]+)<\/loc>/g), match => match[1]);
@@ -39,11 +58,10 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
       assert.equal(new Set(urls).size, urls.length);
       assert.doesNotMatch(text, /<lastmod>|\/(admin|vendor|checkout|account|login|reset-password)\b/);
     }
-      if (path === "/reset-password") {
-        assert.match(text, /Request a new reset link/);
-        assert.doesNotMatch(text, /name="password"/);
-      }
-      if (path.startsWith("/reset-password?")) assert.match(text, /autocomplete="new-password"/i);
+    if (path.startsWith("/reset-password")) {
+      assert.match(text, /Checking reset link/);
+      assert.doesNotMatch(text, /name="password"/);
+    }
     if (path === "/") assert.match(text, /name="google-site-verification" content="purecap-smoke-verification"/);
     if (path === "/metrics.html") {
       assert.equal(response.headers.get("x-frame-options"), "SAMEORIGIN");
