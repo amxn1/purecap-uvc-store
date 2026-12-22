@@ -84,7 +84,16 @@ test("dashboard browser checks on a disposable store", { timeout: 360000 }, asyn
         await page.goto(site + path);
         await page.locator("nav a[aria-current=page][href='" + path + "']").first().waitFor();
       }
-      await page.waitForLoadState("networkidle");
+      // Background prefetches can continue long after a dashboard is ready.
+      // Wait for the visible section, its data and the fonts used for layout.
+      if (path === "/admin") await page.locator(".admin-kpis").waitFor();
+      if (path === "/admin/analytics") await page.locator(".activity-report").first().waitFor();
+      await page.getByRole("status").filter({ hasText: /^Loading/ }).first().waitFor({ state: "hidden" });
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+      assert.deepEqual(await page.locator(".admin-main > .notice[role=status], .account-content > .notice[role=status]").allTextContents(), [], path);
       if (path === "/admin") assert.equal(await page.getByText("Store configuration").count(), role === "super_admin" ? 1 : 0);
       if (path === "/account/feedback") {
         await page.locator("select[name=rating]").selectOption("5");

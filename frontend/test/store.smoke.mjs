@@ -4,7 +4,16 @@ import { getConfig } from "../../backend/src/config.js";
 import { startStore } from "./local-store.mjs";
 
 test("built storefront and Markdown routes use the isolated demo API", { timeout: 180000 }, async (t) => {
-  const { site } = await startStore(t, getConfig({ SERVICEABLE_PIN_PREFIXES: "560" }));
+  const { site, requestCounts } = await startStore(t, getConfig({ SERVICEABLE_PIN_PREFIXES: "560" }));
+  requestCounts.clear();
+  for (let i = 0; i < 2; i++) {
+    const home = await fetch(site + "/");
+    assert.equal(home.status, 200);
+    await home.text();
+  }
+  for (const url of ["/api/products?sort=featured&limit=8", "/api/content/home"]) {
+    assert.equal(requestCounts.get(url), 1, url);
+  }
   const paths = ["/", "/shop", "/products/purecap-one", "/cart", "/checkout", "/account", "/admin/login",
     "/vendor", "/track", "/help", "/login", "/signup", "/about", "/contact", "/how-it-works", "/care",
     "/forgot-password", "/reset-password", `/reset-password?challengeId=${"a".repeat(24)}&token=${"b".repeat(64)}`,

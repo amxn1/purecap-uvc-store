@@ -55,10 +55,12 @@ const demo: Product = {
 
 export const money = (amount: number, currency = "INR") => new Intl.NumberFormat("en-IN", { style: "currency", currency, maximumFractionDigits: amount % 100 ? 2 : 0 }).format(amount / 100);
 
-export async function listProducts(query = "") {
+const homepageOptions = { next: { revalidate: 30 }, credentials: "omit" } as const;
+
+export async function listProducts(query = "", context?: "homepage") {
   try {
     const result = await api<Product[]>(`/products${query ? `?${query}` : ""}`,
-      demoEnabled ? { next: { revalidate: 60 } } : { cache: "no-store" });
+      context === "homepage" ? homepageOptions : demoEnabled ? { next: { revalidate: 60 } } : { cache: "no-store" });
     if (result.data.length || !demoEnabled || result.meta?.total) return result;
   } catch {
     if (!demoEnabled) return { data: [], meta: { total: 0, page: 1, limit: 12 } };
@@ -96,6 +98,6 @@ export async function getReviews(product: Product) {
 }
 
 export async function getHomeContent(): Promise<HomeContent> {
-  try { return (await api<HomeContent>("/content/home", { cache: "no-store" })).data ?? {}; }
+  try { return (await api<HomeContent>("/content/home", homepageOptions)).data ?? {}; }
   catch { return {}; }
 }

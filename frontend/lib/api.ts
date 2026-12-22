@@ -18,7 +18,7 @@ async function request(path: string, options: Options) {
   const endpoint = apiBaseUrl();
   let response: Response;
   try {
-    response = await fetch(`${endpoint}${path}`, { ...init, headers, credentials: "include" });
+    response = await fetch(`${endpoint}${path}`, { ...init, headers, credentials: init.credentials ?? "include" });
   } catch {
     throw new ApiError("The store service is unavailable. Try again after the API is running.", 0);
   }

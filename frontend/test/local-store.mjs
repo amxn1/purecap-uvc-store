@@ -13,6 +13,8 @@ export async function startStore(t, config) {
   const site = "http://" + host + ":" + port;
   const api = createApp({ ...config, frontendOrigin: site, frontendOrigins: [site] }).listen(0, host);
   await once(api, "listening");
+  const requestCounts = new Map();
+  api.prependListener("request", req => requestCounts.set(req.url, (requestCounts.get(req.url) ?? 0) + 1));
   t.after(() => api.close());
   const apiUrl = "http://" + host + ":" + api.address().port + "/api";
   const launch = (...args) => spawn(process.execPath, ["node_modules/next/dist/bin/next", ...args], {
@@ -43,5 +45,5 @@ export async function startStore(t, config) {
     if ((await fetch(site + "/robots.txt").catch(() => null))?.ok) break;
     await sleep(250);
   }
-  return { site, apiUrl, stop };
+  return { site, apiUrl, stop, requestCounts };
 }

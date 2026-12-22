@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { connection } from "next/server";
 import { BottleHeroSlider } from "@/components/bottle-hero-slider";
 import { getHomeContent, listProducts, money } from "@/lib/catalog";
-
-export const dynamic = "force-dynamic";
 
 const homeFaqs: [string, string][] = [
   [
@@ -44,8 +43,10 @@ export const metadata: Metadata = {
 };
 
 export default async function Home() {
+  // Resolve the deployed backend at request time, while allowing public data reuse.
+  await connection();
   const [{ data }, homeContent] = await Promise.all([
-    listProducts("sort=featured&limit=8"),
+    listProducts("sort=featured&limit=8", "homepage"),
     getHomeContent(),
   ]);
 
