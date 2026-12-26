@@ -15,7 +15,7 @@ export type Order = {
 };
 
 export const labelStatus = (value: string) => value.replaceAll("_", " ");
-export const orderDate = (date: string) => new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(new Date(date));
+const orderDate = (date: string) => new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(new Date(date));
 
 export function OrderTable({ orders, basePath }: { orders: Order[]; basePath: string }) {
   if (!orders.length) return <p className="muted">No orders match this view.</p>;

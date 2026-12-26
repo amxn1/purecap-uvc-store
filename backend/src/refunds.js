@@ -1,3 +1,4 @@
+import { z } from "zod";
 import mongoose from "mongoose";
 import { recordAudit } from "./audit.js";
 import { ApiError, objectId, send } from "./http.js";
@@ -122,4 +123,22 @@ export async function requestRefund(config, req, res, input) {
     status: result.status, paymentStatus: order.paymentStatus, refundedPaise: order.refundedPaise,
     idempotentReplay: replay,
   }, { status: replay ? 200 : 201 });
+}
+
+export async function reconcileRefund(config, req, res) {
+  const refund = await Refund.findById(req.params.id);
+  if (!refund) throw new ApiError(404, "REFUND_NOT_FOUND", "Refund not found.");
+  if (refund.status !== "pending") return send(res, { id: refund.id, status: refund.status });
+  const { providerRefundId } = z.object({
+    providerRefundId: z.string().regex(/^rfnd_[A-Za-z0-9_-]{1,150}$/).optional(),
+  }).strict().parse(req.body ?? {});
+  const id = refund.providerRefundId || providerRefundId;
+  if (!id) throw new ApiError(409, "REFUND_ID_REQUIRED", "Provide the Razorpay refund ID for this pending refund.");
+  const entity = await createRazorpayClient(config).fetchRefund(id);
+  if (entity?.id !== id || !entity.payment_id || entity.amount !== refund.amountPaise ||
+      entity.currency !== refund.currency || (!refund.providerRefundId && entity.notes?.refundId !== refund.id)) throw mismatch();
+  const result = await mongoose.connection.transaction(session => settleRefund(entity, session, refund.id));
+  await recordAudit(req, { action: "refund.reconcile", targetType: "Refund", targetId: refund._id,
+    metadata: { status: result.status } });
+  return send(res, { id: refund.id, status: result.status });
 }

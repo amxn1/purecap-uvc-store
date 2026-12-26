@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { api, ApiError } from "@/lib/api";
 
 export type Variant = {
@@ -41,7 +42,7 @@ export type HomeContent = {
 
 export type Review = { id?: string; rating: number; title?: string; text?: string; body?: string; authorName?: string };
 
-export const demoEnabled = process.env.NEXT_PUBLIC_DEMO_CATALOG !== "false";
+const demoEnabled = process.env.NEXT_PUBLIC_DEMO_CATALOG !== "false";
 
 const demo: Product = {
   id: "demo-purecap-one", slug: "purecap-one", title: "PureCap One", featured: true, isDemo: true,
@@ -79,7 +80,7 @@ function filterDemo(query: URLSearchParams) {
   return [demo];
 }
 
-export async function getProduct(slug: string) {
+export const getProduct = cache(async (slug: string) => {
   if (demoEnabled && slug === demo.slug) {
     try { return (await api<Product>(`/products/${encodeURIComponent(slug)}`, { next: { revalidate: 60 } })).data; }
     catch { return demo; }
@@ -89,7 +90,7 @@ export async function getProduct(slug: string) {
     if (error instanceof ApiError && error.status === 404) return null;
     return null;
   }
-}
+});
 
 export async function getReviews(product: Product) {
   if (product.isDemo) return [];

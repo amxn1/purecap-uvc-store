@@ -5,7 +5,7 @@ import { pageGroup } from "@/lib/measurement";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, Download, Laptop, Monitor, RefreshCw, Share, Smartphone, Sparkles, X } from "lucide-react";
 
-export type InstallPlatform = "android" | "windows" | "mac" | "iphone";
+type InstallPlatform = "android" | "windows" | "mac" | "iphone";
 
 type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -305,6 +305,20 @@ export function PwaProvider({ children }: { children: ReactNode }) {
                   key={opt.id}
                   type="button"
                   role="tab"
+                  id={`pwa-tab-${opt.id}`}
+                  aria-controls="pwa-platform"
+                  tabIndex={active ? 0 : -1}
+                  onKeyDown={event => {
+                    const count = PLATFORM_OPTIONS.length;
+                    const index = PLATFORM_OPTIONS.indexOf(opt);
+                    const next = { ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count,
+                      Home: 0, End: count - 1 }[event.key];
+                    if (next === undefined) return;
+                    event.preventDefault();
+                    const platform = PLATFORM_OPTIONS[next].id;
+                    setSelectedPlatform(platform);
+                    document.getElementById("pwa-tab-" + platform)?.focus();
+                  }}
                   aria-selected={active}
                   className={active ? "pwa-platform-tab active" : "pwa-platform-tab"}
                   onClick={() => setSelectedPlatform(opt.id)}
@@ -320,7 +334,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
             })}
           </div>
 
-          <div className="pwa-platform-panel" role="tabpanel">
+          <div className="pwa-platform-panel" role="tabpanel" id="pwa-platform" aria-labelledby={"pwa-tab-" + selectedPlatform} tabIndex={0}>
             {isInstalled ? (
               <p className="notice">
                 <Check size={17} aria-hidden="true" /> PureCap is installed on this device.
@@ -405,7 +419,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function usePwaInstall() {
+function usePwaInstall() {
   const ctx = useContext(PwaContext);
   if (!ctx) throw new Error("PwaProvider is required.");
   return ctx;

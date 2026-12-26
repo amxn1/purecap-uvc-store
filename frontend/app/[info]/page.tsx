@@ -1,3 +1,4 @@
+import { siteUrl } from "@/lib/api-base";
 import { headers } from "next/headers";
 import Link from "next/link";
 import type { Metadata } from "next";
@@ -80,8 +81,8 @@ const articles: Record<string, Article> = {
     title: "Shipping and returns",
     description: "PIN-code delivery verification, India shipping rates, and return support for PureCap orders.",
     sections: [
-      ["India PIN-code delivery", "Enter your six-digit Indian delivery PIN code at checkout to verify serviceability and view live order totals before paying securely via Razorpay (UPI, cards, and netbanking)."],
-      ["Returns, warranty & spares", "Keep your PureCap order reference (PC-...) when requesting warranty service, replacement seals, or return assistance through support@purecap.store."],
+      ["Test checkout", "Enter a six-digit Indian PIN code to preview delivery availability and pricing. Razorpay runs in test mode. Test orders incur no charges and do not ship."],
+      ["Returns and support", "Test orders require no return or refund. For questions about bottles, replacement seals or warranty coverage, email support@purecap.store."],
     ],
   },
   privacy: {
@@ -91,7 +92,7 @@ const articles: Record<string, Article> = {
       ["Optional analytics", "If you agree, we count page views, visits and browser errors by page type. Where enabled, Google Analytics uses cookies to measure browsing, verified sign-ups and purchases. Change your choice above at any time. Declining has no effect on shopping."],
       ["Store reports and feedback", "We use account verification dates and order records to measure registrations and purchases. We count server errors separately. Your feedback is private to authorised staff and is kept for up to 180 days. Please leave out payment and contact details."],
       ["Cart, orders, and accounts", "Guest shopping carts stay locally in your browser until checkout. Authenticated accounts store only your profile, saved shipping addresses, wishlist, and order history on encrypted connections with HttpOnly refresh cookies."],
-      ["Payments & product updates", "Payments are processed securely via Razorpay; PureCap never stores raw card or UPI PIN credentials. Marketing updates are strictly opt-in, and you can withdraw consent anytime via email preferences."],
+      ["Payments & product updates", "Checkout uses Razorpay test mode. Use only simulated payment details. Marketing updates are strictly opt-in, and you can withdraw consent anytime via email preferences."],
     ],
   },
   unsubscribe: {
@@ -135,7 +136,7 @@ export default async function InfoPage({ params }: { params: Promise<{ info: str
   const article = articles[info];
   if (!article) notFound();
 
-  const base = process.env.NEXT_PUBLIC_SITE_URL ?? "https://purecap.cv";
+  const base = siteUrl();
   const breadcrumbJsonLd = {
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",

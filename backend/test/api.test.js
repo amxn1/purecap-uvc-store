@@ -123,7 +123,7 @@ test("admin product routes enforce staff auth and readiness reports catalog mode
 
   const badSubscribe = await request("/newsletter/subscribe", jsonPost({ email: "not-an-email" }));
   assert.equal(badSubscribe.status, 400);
-  const badTrack = await request("/orders/track/invalid-token");
+  const badTrack = await request("/orders/track", jsonPost({ token: "invalid-token" }));
   assert.equal(badTrack.status, 503);
 });
 
@@ -134,6 +134,8 @@ test("newsletter schemas accept consent/tokens and model invariants validate", a
   // Subscribe with consent: true passes validation and hits DB check (503 in no-DB mode), not 400.
   const subscribeWithConsent = await request("/newsletter/subscribe", jsonPost({ email: "buyer@example.com", consent: true }));
   assert.equal(subscribeWithConsent.status, 503);
+  assert.equal((await request("/newsletter/subscribe", jsonPost({ email: "buyer@example.com" }))).status, 400);
+  assert.equal((await request("/newsletter/unsubscribe", jsonPost({ email: "buyer@example.com" }))).status, 401);
   const subscribeFalseConsent = await request("/newsletter/subscribe", jsonPost({ email: "buyer@example.com", consent: false }));
   assert.equal(subscribeFalseConsent.status, 400);
 
@@ -314,6 +316,39 @@ test("every Razorpay provider operation requires a test key even without the opt
     assert.equal(webhookConfigured(config), false);
     assert.throws(() => createRazorpayClient(config), { code: "PAYMENTS_DISABLED" });
   }
+});
+
+test("the Razorpay credential check only reads a random receipt and rejects unexpected responses", async t => {
+  const client = createRazorpayClient(getConfig({ RAZORPAY_KEY_ID: "rzp_test_example", RAZORPAY_KEY_SECRET: "example" }));
+  const calls = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.match(url, /^https:\/\/api\.razorpay\.com\/v1\/orders\?count=1&receipt=PC-[0-9a-f-]{36}$/);
+    assert.equal(options.method, "GET");
+    assert.equal(options.body, undefined);
+    assert.equal(options.redirect, "error");
+    return Response.json({ entity: "collection", items: [] });
+  });
+  await client.checkCredentials();
+  assert.equal(calls.mock.callCount(), 1);
+  calls.mock.mockImplementation(async () => new Response("unexpected HTML"));
+  await assert.rejects(client.checkCredentials(), { code: "INVALID_PROVIDER_RESPONSE" });
+});
+
+test("provider authentication failures are distinct from customer errors and hide provider details", async t => {
+  const client = createRazorpayClient(getConfig({ RAZORPAY_KEY_ID: "rzp_test_example", RAZORPAY_KEY_SECRET: "example" }));
+  let status = 401;
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ error: { description: "sensitive provider detail" } }, { status }));
+  for (const call of [() => client.checkCredentials(), () => client.createOrder({ amountPaise: 539800, receipt: "test" })]) {
+    await assert.rejects(call(), error => {
+      assert.equal(error.status, 503);
+      assert.equal(error.code, "PAYMENT_PROVIDER_AUTH_FAILED");
+      assert.equal(error.rejected, true);
+      assert.doesNotMatch(error.message, /sensitive provider detail/);
+      return true;
+    });
+  }
+  status = 429;
+  await assert.rejects(client.checkCredentials(), { status: 502, code: "PAYMENT_PROVIDER_ERROR", rejected: false });
 });
 
 test("the API logger records route templates without URL parameters or query values", t => {

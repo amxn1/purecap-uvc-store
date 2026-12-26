@@ -30,7 +30,7 @@ Ecoop is the closest local price and size reference. Aqua Vault provides a highe
 | Payments | Leave the provider open. The v1 scaffold exposes quote and order status contracts and a payment interface. Public checkout clearly shows online payment as unavailable until a provider is connected. Staff can advance explicitly labelled development fixtures through fulfillment states. |
 | Shipping | Manual shipment records and tracking IDs in v1. Store carrier and provider references so a later carrier can be integrated. Use configured PIN-code service rules for initial quotes. |
 | Admin roles | Super admin manages permissions, sensitive commerce changes and publishing. Restricted staff can process orders and shipments, handle support and moderate reviews within their permissions. |
-| Media and hosting | Cloudinary is the initial image-storage target. Use Next.js on Vercel, the Express service on Render and a MongoDB Atlas replica set. Local development can use MongoDB and a separate API process. |
+| Media and hosting | Cloudinary is the initial image-storage target. Use Vercel Services for Next.js and Express with a MongoDB Atlas replica set. Local development can use MongoDB and a separate API process. |
 
 ## Customer experience
 
@@ -106,9 +106,9 @@ Routes are relative to `/api`. Public reads expose published data. Validation us
 | POST | `/checkout/session` | Public | Reserved contract for idempotent payment-enabled order creation |
 | GET | `/orders`, `/orders/:id` | Customer | Own order history and tracking |
 | POST | `/orders/track/request` | Public | Send expiring tracking link after verification |
-| GET | `/orders/track/:token` | Tracking token | Minimal order status and shipment timeline |
+| POST | `/orders/track` | Tracking token sent in the JSON body from the link fragment | Minimal order status and shipment timeline |
 | POST | `/products/:slug/reviews` | Customer | Create eligible post-delivery review |
-| POST | `/newsletter/subscribe`, `/newsletter/unsubscribe` | Public or consent token | Record subscriber consent or withdrawal |
+| POST | `/newsletter/subscribe`, `/newsletter/unsubscribe` | Explicit opt-in for signup, signed token or matching account session for removal | Record subscriber consent or withdrawal |
 | POST | `/webhooks/payments/:provider` | Provider signature | Future provider events for payment/refund reconciliation |
 | POST | `/admin/auth/login`, `/admin/auth/refresh`, `/admin/auth/logout` | Staff credentials or refresh session | Dedicated staff sign-in and session lifecycle |
 | GET | `/admin/dashboard`, `/admin/analytics`, `/admin/analytics/export` | Staff by permission | KPIs, date-range analytics and CSV |

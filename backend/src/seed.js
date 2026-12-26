@@ -107,7 +107,7 @@ async function ensureDemoCatalog() {
     if (!variant.productId.equals(product._id)) throw new Error(`SKU ${item.sku} belongs to a different product.`);
 
     await Inventory.updateOne({ variantId: variant._id, lotCode: item.lotCode }, {
-      $setOnInsert: { onHand: item.onHand, reserved: 0, held: 0, status: "available" }
+      $setOnInsert: { kind: "sellable", onHand: item.onHand, reserved: 0, held: 0, status: "available" }
     }, { upsert: true, runValidators: true });
 
     created.push({ product, variant, item });

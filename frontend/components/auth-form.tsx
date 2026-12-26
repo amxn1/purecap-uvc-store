@@ -2,13 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, Eye, EyeOff, KeyRound, MailCheck, ShieldCheck, UserRound } from "lucide-react";
 import { errorMessage, post } from "@/lib/api";
 import { useStore, type Session } from "./store-state";
 import { trackRegistration } from "@/lib/measurement";
 
-export type AuthMode = "login" | "signup" | "forgot-password" | "reset-password" | "staff" | "vendor";
+type AuthMode = "login" | "signup" | "forgot-password" | "reset-password" | "staff" | "vendor";
 const labels: Record<AuthMode, [string, string]> = {
   login: ["Sign in", "Access orders, addresses and your wishlist."],
   signup: ["Create an account", "Set up your PureCap account and manage bottle updates."],
@@ -47,6 +47,8 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
   const [marketingOptIn, setMarketingOptIn] = useState(false);
   const { setSession } = useStore();
   const router = useRouter();
+  const redirect = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(redirect.current), []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -71,7 +73,8 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
       } else if (mode === "reset-password") {
         await post("/auth/reset-password", { challengeId: resetChallenge, token: resetToken, password });
         setMessage("Password updated. Redirecting to sign in…");
-        window.setTimeout(() => router.push("/login"), 1200);
+        window.clearTimeout(redirect.current);
+        redirect.current = window.setTimeout(() => router.push("/login"), 1200);
       } else {
         const { data: challenge } = await post<{ challengeId: string }>(`/auth/${mode}`, {
           email,
@@ -117,11 +120,11 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
         {mode === "signup" && <label>Name<input name="name" autoComplete="name" maxLength={100} required /></label>}
         {mode !== "reset-password" && <label>Email<input type="email" name="email" autoComplete="email" required /></label>}
         {mode !== "forgot-password" && (
-          <label>
-            {mode === "reset-password" ? "New password" : "Password"}
+          <div>
+            <label htmlFor="auth-password">{mode === "reset-password" ? "New password" : "Password"}</label>
             <div className="password-field">
               <input
-                name="password"
+                id="auth-password" name="password"
                 type={showPassword ? "text" : "password"}
                 minLength={mode === "signup" || mode === "reset-password" ? 8 : undefined}
                 maxLength={72}
@@ -137,7 +140,7 @@ export function AuthForm({ mode, resetChallenge = "", resetToken = "" }: { mode:
                 {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
               </button>
             </div>
-          </label>
+          </div>
         )}
         {mode === "signup" && (
           <label className="consent-checkbox">

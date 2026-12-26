@@ -35,7 +35,7 @@ async function seedTestColors() {
         sku, color, colorCode, status: "active",
       } }, { upsert: true, returnDocument: "after" });
       await Inventory.updateOne({ variantId: variant._id, lotCode: "TEST" },
-        { $setOnInsert: { onHand: 8, status: "available" } }, { upsert: true });
+        { $setOnInsert: { kind: "sellable", onHand: 8, status: "available" } }, { upsert: true });
     }
   }
 }
@@ -88,8 +88,10 @@ try {
   if (process.exitCode) throw new Error("Seed failed");
   await ensureDbConnection(config.mongoUri);
   await seedTestColors();
+  // Optional local sign-in demos use the development console for one-time codes.
+  const demoLogin = process.argv.includes("--demo-login");
   const app = createApp({ ...config, seedAdminEmail: "", seedAdminPassword: "", emailApiKey: "",
-    authDelivery: "disabled", consoleAuthDelivery: false, allowDemoCatalog: false });
+    authDelivery: demoLogin ? "console" : "disabled", consoleAuthDelivery: demoLogin, allowDemoCatalog: false });
   server = app.listen(config.port, "127.0.0.1");
   await once(server, "listening");
   timer = setInterval(() => releaseExpiredReservations().catch(() => console.error("Reservation cleanup failed")), 60000);

@@ -1,8 +1,9 @@
+import { siteUrl } from "@/lib/api-base";
 import { apiBaseUrl } from "./lib/api-base";
 import { NextResponse, type NextRequest } from "next/server";
 import { pagePolicy } from "./lib/content-policy";
 
-const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "https://purecap.cv";
+const SITE = siteUrl();
 
 const STATIC_MARKDOWN: Record<string, string> = {
   "/": `# PureCap — Vacuum-Insulated UV-C Water Bottle (India)
@@ -65,11 +66,31 @@ PureCap is an India-first hydration brand based in Bengaluru pairing vacuum-insu
 `,
   "/shipping-returns": `# Shipping and Returns
 
-Enter your six-digit Indian PIN code at ${SITE}/checkout to verify delivery serviceability and view live totals before paying securely via Razorpay (UPI, cards, and netbanking). Contact support@purecap.store with your order reference for returns or warranty support.
+## Test checkout
+
+Enter a six-digit Indian PIN code to preview delivery availability and pricing. Razorpay runs in test mode. Test orders incur no charges and do not ship.
+
+## Returns and support
+
+Test orders require no return or refund. For questions about bottles, replacement seals or warranty coverage, email support@purecap.store.
 `,
   "/privacy": `# Privacy Policy
 
-Guest carts are stored locally in the browser. Authenticated accounts store profile, saved addresses, wishlist, and order records over HTTPS with HttpOnly refresh cookies. Payments run through Razorpay; PureCap never stores raw card or UPI PIN credentials. Email updates require explicit opt-in and can be unsubscribed at ${SITE}/unsubscribe.
+## Optional analytics
+
+If you agree, we count page views, visits and browser errors by page type. Where enabled, Google Analytics uses cookies to measure browsing, verified sign-ups and purchases. Change your choice above at any time. Declining has no effect on shopping.
+
+## Store reports and feedback
+
+We use account verification dates and order records to measure registrations and purchases. We count server errors separately. Your feedback is private to authorised staff and is kept for up to 180 days. Please leave out payment and contact details.
+
+## Cart, orders, and accounts
+
+Guest shopping carts stay locally in your browser until checkout. Authenticated accounts store only your profile, saved shipping addresses, wishlist, and order history on encrypted connections with HttpOnly refresh cookies.
+
+## Payments & product updates
+
+Checkout uses Razorpay test mode. Use only simulated payment details. Marketing updates are strictly opt-in, and you can withdraw consent anytime via email preferences.
 `,
 };
 
@@ -191,6 +212,6 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!api|_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|llms.txt|manifest.webmanifest|sw.js|icons/|images/).*)",
+    "/((?!api|_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|llms.txt|manifest.webmanifest|sw.js|metrics\\.js|icons/|images/).*)",
   ],
 };

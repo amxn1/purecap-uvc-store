@@ -2,7 +2,8 @@ import mongoose from "mongoose";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express, { Router } from "express";
-import { rateLimit } from "express-rate-limit";
+import { sharedLimit } from "./auth-limits.js";
+import { verifyWebhookSignature } from "./razorpay.js";
 import helmet from "helmet";
 import { z } from "zod";
 import { accountRouter, customerAuth, ensureBootstrapSuperAdmin, permit, requireOrigin, requireRole, staffAuth } from "./auth.js";
@@ -13,15 +14,13 @@ import { catalogHandlers } from "./catalog.js";
 import { getConfig } from "./config.js";
 import { customerCommerce } from "./customer.js";
 import { ensureDbConnection } from "./db.js";
-import { ApiError, handleError, objectId, rateLimitHandler, requestId, requestLogger, send, slug } from "./http.js";
+import { ApiError, handleError, objectId, requestId, requestLogger, send, slug } from "./http.js";
 import { orderHandlers } from "./orders.js";
 import { optionalCustomer, paymentHandlers } from "./payments.js";
 import { publicExtrasHandlers } from "./public-extras.js";
 import { vendorInventory, reportVendorStock } from "./vendor.js";
 
-function makeLimiter(limit, windowMs = 15 * 60 * 1000) {
-  return rateLimit({ windowMs, limit, standardHeaders: "draft-7", legacyHeaders: false, handler: rateLimitHandler });
-}
+
 
 function validatePathParams(req, _res, next) {
   for (const [name, value] of Object.entries(req.params)) {
@@ -66,7 +65,8 @@ function adminRouter(config) {
   router.patch("/orders/:id/status", permit("orders:write"), validatePathParams, orders.processing);
   router.post("/orders/:id/shipments", permit("shipments:write"), validatePathParams, orders.ship);
   router.patch("/shipments/:id", permit("shipments:write"), validatePathParams, orders.deliver);
-  router.post("/orders/:id/refunds", permit("refunds:write"), makeLimiter(20), validatePathParams, payments.refundOrder);
+  router.post("/refunds/:id/reconcile", permit("refunds:write"), sharedLimit(config, "reconcile", 20), validatePathParams, payments.reconcileRefund);
+  router.post("/orders/:id/refunds", permit("refunds:write"), sharedLimit(config, "refund", 20), validatePathParams, payments.refundOrder);
   router.get("/products", permit("catalog:read"), catalog.adminList);
   router.get("/products/:id", permit("catalog:read"), validatePathParams, catalog.adminGet);
   router.post("/products", permit("catalog:write"), catalog.adminCreate);
@@ -124,8 +124,7 @@ export function createApp(config = getConfig()) {
     origin: config.frontendOrigins?.length ? config.frontendOrigins : config.frontendOrigin,
     credentials: true
   }));
-  // Reject excessive traffic before parsing or connecting to MongoDB.
-  app.use("/api", makeLimiter(600, 60_000), countApiFailures);
+  app.use("/api", countApiFailures);
   app.use(express.json({
     limit: "64kb",
     inflate: false,
@@ -153,6 +152,12 @@ export function createApp(config = getConfig()) {
     next();
   });
   const catalog = catalogHandlers(config);
+  const globalLimit = sharedLimit(config, "api", 600, 60_000);
+  router.use((req, res, next) => {
+    if (req.method === "POST" && req.path === "/webhooks/payments/razorpay" &&
+        verifyWebhookSignature(config, req.rawBody, req.get("x-razorpay-signature"))) return next();
+    return globalLimit(req, res, next);
+  });
   const extras = publicExtrasHandlers(config);
   const orders = orderHandlers(config);
   const payments = paymentHandlers(config);
@@ -176,24 +181,24 @@ export function createApp(config = getConfig()) {
       catalogMode,
     }, { status: ready ? 200 : 503 });
   });
-  const quoteLimiter = makeLimiter(120);
-  const checkoutLimiter = makeLimiter(40);
-  const trackingLimiter = makeLimiter(30);
-  const newsletterLimiter = makeLimiter(20);
+  const quoteLimiter = sharedLimit(config, "quote", 120);
+  const checkoutLimiter = sharedLimit(config, "checkout", 40);
+  const trackingLimiter = sharedLimit(config, "tracking", 30);
+  const newsletterLimiter = sharedLimit(config, "newsletter", 20);
   router.get("/products", catalog.products);
-  router.post("/traffic", makeLimiter(120, 60_000), requireOrigin(config), recordTraffic);
-  router.post("/account/feedback", makeLimiter(10), customer, submitFeedback);
+  router.post("/traffic", sharedLimit(config, "traffic", 120, 60_000), requireOrigin(config), recordTraffic);
+  router.post("/account/feedback", sharedLimit(config, "feedback", 10), customer, submitFeedback);
   router.get("/products/:slug", catalog.product);
   router.get("/products/:slug/reviews", catalog.reviews);
   router.get("/content/home", catalog.home);
   router.post("/checkout/quote", quoteLimiter, catalog.quote);
   router.post("/checkout/session", checkoutLimiter, maybeCustomer, payments.createSession);
-  router.post("/checkout/verify", makeLimiter(80), payments.verifyPayment);
+  router.post("/checkout/verify", sharedLimit(config, "verify", 80), payments.verifyPayment);
   router.post("/webhooks/payments/:provider", payments.webhook);
   router.post("/orders/track/request", trackingLimiter, extras.requestTracking);
-  router.get("/orders/track/:token", trackingLimiter, extras.trackByToken);
+  router.post("/orders/track", trackingLimiter, extras.trackByToken);
   router.post("/newsletter/subscribe", newsletterLimiter, extras.subscribe);
-  router.post("/newsletter/unsubscribe", newsletterLimiter, extras.unsubscribe);
+  router.post("/newsletter/unsubscribe", newsletterLimiter, maybeCustomer, extras.unsubscribe);
   router.use("/auth", customerAuth(config));
   router.use("/account", accountRouter(config));
   router.get("/orders", customer, orders.customerOrders);

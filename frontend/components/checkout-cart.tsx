@@ -164,6 +164,23 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
   const [confirmed, setConfirmed] = useState<VerifiedOrder | null>(null);
   const idempotencyRef = useRef({ details: "", key: "" });
   const quoteSeqRef = useRef(0);
+  const debounce = useRef<number | undefined>(undefined);
+  const payment = useRef<AbortController | null>(null);
+  const cartKey = JSON.stringify(cart.map(({ variantId, quantity, pricePaise }) => [variantId, quantity, pricePaise]));
+  const quotedCart = useRef("");
+
+  useEffect(() => {
+    setSelectedAddress(null);
+    setSavedAddresses([]);
+    setQuote(null);
+    setPinInput("");
+    setConfirmed(null);
+    setPaying(false);
+    return () => {
+      payment.current?.abort();
+      quoteSeqRef.current++;
+    };
+  }, [customer?.user.id]);
 
   const subtotal = cart.reduce((sum, item) => sum + item.quantity * item.pricePaise, 0);
   const currency = cart[0]?.currency ?? "INR";
@@ -179,10 +196,6 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
       .then(({ data }) => {
         if (cancelled) return;
         setSavedAddresses(data);
-        if (data[0]) {
-          setSelectedAddress(data[0]);
-          setPinInput((prev) => prev || data[0].pincode);
-        }
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -190,6 +203,7 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
 
   async function runQuote(nextPin: string, nextCoupon: string) {
     const reqId = ++quoteSeqRef.current;
+    quotedCart.current = cartKey;
     setPinCode(nextPin);
     setCouponCode(nextCoupon);
     setBusy(true);
@@ -214,25 +228,26 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
   }
 
   useEffect(() => {
+    quoteSeqRef.current++;
+    setBusy(false);
+    if (quotedCart.current !== cartKey) setQuote(null);
     if (!checkout || !cartReady || cart.length === 0 || isDemoOnly) return;
     const trimmedPin = pinInput.trim();
     if (!/^[1-9]\d{5}$/.test(trimmedPin)) return;
     const trimmedCoupon = couponInput.trim();
-    if (quote && pinCode === trimmedPin && couponCode === trimmedCoupon) return;
-    const timer = window.setTimeout(() => {
+    if (quotedCart.current === cartKey && quote && pinCode === trimmedPin && couponCode === trimmedCoupon) return;
+    debounce.current = window.setTimeout(() => {
       void runQuote(trimmedPin, trimmedCoupon);
     }, 250);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [checkout, cartReady, cart.length, isDemoOnly, pinInput, couponInput]);
+    return () => window.clearTimeout(debounce.current);
+  }, [checkout, cartReady, cartKey, isDemoOnly, pinInput, couponInput]);
 
   async function submitQuote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const nextPin = String(form.get("pinCode") || pinInput).trim();
     const nextCoupon = String(form.get("couponCode") || couponInput).trim();
-    setPinInput(nextPin);
-    setCouponInput(nextCoupon);
+    window.clearTimeout(debounce.current);
     await runQuote(nextPin, nextCoupon);
   }
 
@@ -252,10 +267,15 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
     };
     const guestEmail = customer ? undefined : String(form.get("guestEmail") || "").trim();
 
+    payment.current?.abort();
+    const controller = new AbortController();
+    payment.current = controller;
+    const { signal } = controller;
     setPaying(true);
     setPayMessage("");
     try {
       const scriptLoaded = await loadRazorpayScript();
+      if (signal.aborted) return;
       if (!scriptLoaded || !window.Razorpay) {
         throw new Error("Could not load Razorpay checkout. Check your connection and try again.");
       }
@@ -273,7 +293,8 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
       }
       const { data: session } = await post<CheckoutSessionResponse>("/checkout/session", {
         ...request, idempotencyKey: idempotencyRef.current.key,
-      }, customer?.accessToken);
+      }, customer?.accessToken, signal);
+      if (signal.aborted) return;
 
       if (!/^rzp_test_[A-Za-z0-9]+$/.test(session.keyId) || Boolean(quote.isolated) !== Boolean(session.isolated) ||
           session.amountPaise !== quote.totalPaise || session.currency !== "INR" ||
@@ -296,12 +317,14 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
         theme: { color: "#1f3c2f" },
         modal: {
           ondismiss: () => {
+            if (signal.aborted) return;
             setPaying(false);
             setPayMessage(session.isolated ? "Test payment closed. No order was placed." :
               "Payment window closed before completion. Your stock reservation will auto-expire if unpaid.");
           },
         },
         handler: async (rzpResponse: RazorpaySuccess) => {
+          if (signal.aborted) return;
           try {
             if (rzpResponse.razorpay_order_id !== session.razorpayOrderId) {
               throw new Error("The payment does not match this test session.");
@@ -311,12 +334,17 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
               razorpayOrderId: rzpResponse.razorpay_order_id,
               razorpayPaymentId: rzpResponse.razorpay_payment_id,
               razorpaySignature: rzpResponse.razorpay_signature,
-            });
+            }, undefined, signal);
             let { data: verified } = await verify();
             for (let attempt = 0; verified.isolated && verified.paymentStatus === "pending" && attempt < 4; attempt++) {
-              await new Promise(resolve => window.setTimeout(resolve, 1500));
+              await new Promise<void>(resolve => {
+                const timer = window.setTimeout(resolve, 1500);
+                signal.addEventListener("abort", () => { window.clearTimeout(timer); resolve(); }, { once: true });
+              });
+              if (signal.aborted) return;
               verified = (await verify()).data;
             }
+            if (signal.aborted) return;
             if (Boolean(verified.isolated) !== Boolean(session.isolated) || verified.reference !== session.reference) {
               throw new Error("The payment confirmation does not match this test session.");
             }
@@ -329,21 +357,21 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
             setConfirmed(verified);
             setPayMessage("");
           } catch (verifyErr) {
-            setPayMessage(errorMessage(verifyErr));
+            if (!signal.aborted) setPayMessage(errorMessage(verifyErr));
           } finally {
-            setPaying(false);
+            if (!signal.aborted) setPaying(false);
           }
         },
       });
 
       rzp.on("payment.failed", (failed) => {
-        idempotencyRef.current = { details: "", key: "" };
-        setPaying(false);
+        if (signal.aborted) return;
         setPayMessage(failed?.error?.description || "Payment failed. You can retry with another payment method.");
       });
       rzp.open();
       measure("begin_checkout");
     } catch (error) {
+      if (signal.aborted) return;
       setPayMessage(errorMessage(error));
       setPaying(false);
     }
@@ -382,7 +410,7 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
                 View order details <ArrowRight size={16} aria-hidden="true" />
               </Link>
             ) : confirmed.trackingToken ? (
-              <Link className="button" href={`/track/${encodeURIComponent(confirmed.trackingToken)}`}>
+              <Link className="button" href={`/track#token=${encodeURIComponent(confirmed.trackingToken)}`}>
                 Track your order <ArrowRight size={16} aria-hidden="true" />
               </Link>
             ) : (
@@ -397,7 +425,7 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
     );
   }
 
-  const canPay = Boolean(quote?.serviceable && quote.paymentsEnabled && quote.testMode === true && !isDemoOnly &&
+  const canPay = Boolean(quotedCart.current === cartKey && quote?.serviceable && quote.paymentsEnabled && quote.testMode === true && !isDemoOnly &&
     !busy && pinCode === pinInput.trim() && couponCode === couponInput.trim());
 
   return <PurchaseStudio checkout={checkout}>
@@ -435,12 +463,13 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
                 onChange={(e) => {
                   const nextAddr = savedAddresses.find((a) => a.id === e.target.value) ?? null;
                   setSelectedAddress(nextAddr);
-                  if (nextAddr?.pincode) {
+                  if (nextAddr?.pincode && nextAddr.pincode !== pinInput) {
                     setPinInput(nextAddr.pincode);
                     setQuote(null);
                   }
                 }}
               >
+                <option value="">Enter an address manually</option>
                 {savedAddresses.map((addr) => (
                   <option key={addr.id} value={addr.id}>
                     {addr.name} · {addr.line1}, {addr.city} {addr.pincode}
@@ -449,7 +478,7 @@ export function CheckoutCart({ checkout = false }: { checkout?: boolean }) {
               </select>
             </label>
           )}
-          <form method="post" id="checkout-pay-form" key={selectedAddress?.id ?? "guest"} className="purchase-fields" onSubmit={placeOrder}>
+          <form method="post" id="checkout-pay-form" key={[customer?.user.id, selectedAddress?.id].join(":")} className="purchase-fields" onSubmit={placeOrder}>
             {!customer && (
               <label className="field-wide">Email for order updates<input name="guestEmail" type="email" autoComplete="email" required /></label>
             )}

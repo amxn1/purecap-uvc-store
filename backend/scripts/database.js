@@ -72,10 +72,26 @@ async function readArchive(file, key) {
   decipher.setAuthTag(data.subarray(-16));
   const verified = Buffer.concat([decipher.update(data.subarray(start, -16)), decipher.final()]);
   const archive = BSON.deserialize(gunzipSync(verified, { maxOutputLength: limit }), { promoteBuffers: true });
-  for (const { name, documents } of archive.collections) {
-    check(allowed.has(name), "Unexpected collection in archive.");
-    for (const raw of documents) BSON.deserialize(raw);
+  check(typeof archive.source === "string" && archive.source.length > 0 &&
+    archive.createdAt instanceof Date && Number.isFinite(archive.createdAt.getTime()) &&
+    Array.isArray(archive.collections), "Invalid backup metadata.");
+  const seen = new Set();
+  for (const entry of archive.collections) {
+    check(entry && allowed.has(entry.name) && !seen.has(entry.name) &&
+      Array.isArray(entry.documents) && Array.isArray(entry.indexes), "Invalid collection in backup.");
+    seen.add(entry.name);
+    const indexes = new Set();
+    for (const index of entry.indexes) {
+      check(index && typeof index.name === "string" && index.name && !indexes.has(index.name) &&
+        index.name !== "_id_" && index.key && typeof index.key === "object" &&
+        !Array.isArray(index.key) && Object.keys(index.key).length > 0, "Invalid index in backup.");
+      indexes.add(index.name);
+    }
+    for (const raw of entry.documents) {
+      check(Buffer.isBuffer(raw) && Object.hasOwn(BSON.deserialize(raw), "_id"), "Invalid document in backup.");
+    }
   }
+  check(seen.has(User.collection.name), "Backup is missing users.");
   return archive;
 }
 

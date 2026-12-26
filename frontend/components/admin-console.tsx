@@ -4,7 +4,7 @@ import { canFulfill } from "@/lib/order-status";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowLeft, ArrowUpRight, BarChart3, CircleDollarSign, ClipboardList, LayoutDashboard, MessageSquare,
   LayoutTemplate, LifeBuoy, LogOut, Package, Printer, ShieldCheck, ShoppingBag, Star, Tag, Truck, Upload, UsersRound, Warehouse,
@@ -16,7 +16,7 @@ import { labelStatus, OrderSummary, OrderTable, type Order } from "./order-detai
 import { useStore } from "./store-state";
 import { ActivityReport, FeedbackInbox, type ActivityData, type FeedbackItem } from "./activity-report";
 
-export const adminSections = {
+const adminSections = {
   dashboard: { title: "Overview", description: "Review performance, fulfillment and stock alerts.", path: "/dashboard", permission: "dashboard:read", tasks: ["Revenue by date", "Order status breakdown", "Low-stock inventory"] },
   products: { title: "Products", description: "Manage bottle listings, variants and approved claims.", path: "/products", permission: "catalog:read", tasks: ["Create, edit and archive products and variants", "Bulk image upload", "Publish approved claims"] },
   inventory: { title: "Inventory", description: "Track service spares and sellable inventory by batch.", path: "/inventory", permission: "inventory:read", tasks: ["Adjust stock by SKU", "Review low-stock alerts", "Quarantine and release batches"] },
@@ -155,8 +155,7 @@ type MediaSignResult = {
   apiKey: string;
   timestamp: number;
   folder: string;
-  signature: string;
-  files?: { filename: string; ok: boolean; error?: string }[];
+  files: { filename: string; ok: boolean; error?: string; signature: string; publicId: string }[];
 };
 
 function DashboardView({ data }: { data?: Dashboard }) {
@@ -265,7 +264,20 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
     } catch (error) { setMessage(errorMessage(error)); }
   }
 
+  const [couponType, setCouponType] = useState("percent");
+  const refundKeys = useRef(new Map<string, string>());
+
   async function change<T = unknown>(method: "POST" | "PUT" | "PATCH" | "DELETE", targetPath: string, body: unknown, success: string): Promise<T | null> {
+    const confirmation = method === "DELETE" ? "Remove or archive this item?"
+      : targetPath.endsWith("/reconcile") ? "Check Razorpay and apply the confirmed refund status to this order?"
+      : targetPath.endsWith("/refunds") ? "Submit this refund to Razorpay?"
+      : targetPath.includes("/notifications/") ? "Send this email campaign to eligible recipients?"
+      : targetPath.endsWith("/publish") ? "Publish these homepage changes?"
+      : targetPath.endsWith("/shipments") ? "Confirm this shipment and deduct stock?"
+      : targetPath.endsWith("/hold") ? "Place this inventory lot on hold?"
+      : targetPath.includes("/staff/") || targetPath.includes("/customers/") ? "Change this account’s access?"
+      : null;
+    if (confirmation && !window.confirm(confirmation)) return null;
     setWorking(true);
     setMessage("");
     try {
@@ -280,13 +292,13 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
     } finally { setWorking(false); }
   }
 
-  function createProduct(event: FormEvent<HTMLFormElement>) {
+  async function createProduct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const fields = new FormData(form);
     const priceInr = Number(fields.get("priceInr") || 2999);
     const rawClaims = String(fields.get("approvedClaims") || "").split("\n").map((c) => c.trim()).filter(Boolean);
-    void change("POST", "/admin/products", {
+    const saved = await change("POST", "/admin/products", {
       title: String(fields.get("title") || "").trim(),
       slug: String(fields.get("slug") || "").trim() || undefined,
       shortDescription: String(fields.get("shortDescription") || "").trim(),
@@ -301,6 +313,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
       imageUrl: String(fields.get("imageUrl") || "").trim() || "/images/purecap-hero.webp",
       ...(rawClaims.length ? { approvedClaims: rawClaims } : {}),
     }, "Product saved to MongoDB.");
+    if (!saved) return;
     form.reset();
     setProductImageUrl("/images/purecap-hero.webp");
   }
@@ -348,7 +361,9 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
           body.append("api_key", sig.apiKey);
           body.append("timestamp", String(sig.timestamp));
           body.append("folder", sig.folder);
-          body.append("signature", sig.signature);
+          body.append("public_id", fileCheck.publicId);
+          body.append("overwrite", "false");
+          body.append("signature", fileCheck.signature);
           const uploadResponse = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(sig.cloudName)}/image/upload`, {
             method: "POST",
             body,
@@ -617,6 +632,18 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                       {money(r.amountPaise, order.currency)} · {labelStatus(r.status)}
                       {r.providerRefundId ? ` · ${r.providerRefundId}` : ""}
                       {r.reason ? ` · ${r.reason}` : ""}
+                      {canRefund && r.status === "pending" && (
+                        <form className="inline-input" onSubmit={event => {
+                          event.preventDefault();
+                          const providerRefundId = new FormData(event.currentTarget).get("providerRefundId");
+                          void change("POST", "/admin/refunds/" + r.id + "/reconcile",
+                            providerRefundId ? { providerRefundId } : {}, "Refund status checked with Razorpay.");
+                        }}>
+                          {!r.providerRefundId && <input name="providerRefundId" aria-label="Razorpay refund ID"
+                            placeholder="rfnd_…" pattern="rfnd_[A-Za-z0-9_\-]+" maxLength={155} required />}
+                          <button type="submit" disabled={working} className="button secondary small">Check refund status</button>
+                        </form>
+                      )}
                       {canRefund && r.retryKey && (
                         <button type="button" disabled={working} className="button secondary small"
                           onClick={() => change("POST", `/admin/orders/${orderId}/refunds`,
@@ -640,11 +667,14 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                     const f = new FormData(e.currentTarget);
                     const amountInr = Number(f.get("amountInr") || 0);
                     const reason = String(f.get("reason") || "").trim();
+                    const intent = JSON.stringify([orderId, amountInr, reason]);
+                    const idempotencyKey = refundKeys.current.get(intent) ?? crypto.randomUUID();
+                    refundKeys.current.set(intent, idempotencyKey);
                     void change("POST", `/admin/orders/${orderId}/refunds`, {
                       amountPaise: Math.round(amountInr * 100),
                       ...(reason ? { reason } : {}),
-                      idempotencyKey: `refund-${orderId}-${Date.now()}`,
-                    }, "Refund request recorded. Check refund history for its status.");
+                      idempotencyKey,
+                    }, "Refund request recorded. Check refund history for its status.").then(saved => { if (saved) refundKeys.current.delete(intent); });
                   }}
                 >
                   <label>Refund amount (INR ₹)
@@ -862,11 +892,12 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                             <form
                               className="admin-filter"
                               style={{ marginTop: "10px" }}
-                              onSubmit={(e) => {
+                              onSubmit={async (e) => {
                                 e.preventDefault();
                                 const f = new FormData(e.currentTarget);
                                 const sku = String(f.get("sku") || "").trim();
-                                void change("POST", `/admin/products/${encodeURIComponent(item.id)}/variants`, {
+                                const form = e.currentTarget;
+                                const saved = await change("POST", `/admin/products/${encodeURIComponent(item.id)}/variants`, {
                                   ...(sku ? { sku } : {}),
                                   capacityMl: Number(f.get("capacityMl") || 500),
                                   color: String(f.get("color") || "Slate").trim(),
@@ -874,7 +905,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                                   pricePaise: Math.round(Number(f.get("priceInr") || 2999) * 100),
                                   availableQuantity: Number(f.get("availableQuantity") || 10),
                                 }, `Added variant to ${item.title}.`);
-                                e.currentTarget.reset();
+                                if (saved) form.reset();
                               }}
                             >
                               <label>New SKU (optional)<input name="sku" placeholder="PC-ONE-750-SLATE" maxLength={64} /></label>
@@ -911,10 +942,11 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
               <h2>Receive inventory lot or service spares</h2>
               <form
                 className="admin-filter"
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
                   const f = new FormData(e.currentTarget);
-                  void change("POST", "/admin/inventory", {
+                  const form = e.currentTarget;
+                  const saved = await change("POST", "/admin/inventory", {
                     variantId: String(f.get("variantId") || ""),
                     kind: String(f.get("kind") || "sellable"),
                     lotCode: String(f.get("lotCode") || "").trim(),
@@ -922,7 +954,7 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                     lowStockThreshold: Number(f.get("lowStockThreshold") || 5),
                     reason: String(f.get("reason") || "").trim() || undefined,
                   }, "Inventory lot created.");
-                  e.currentTarget.reset();
+                  if (saved) form.reset();
                 }}
               >
                 <label>Variant
@@ -1038,28 +1070,29 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
           {canWriteCoupons && (
             <section className="panel">
               <h2>Create coupon</h2>
-              <form method="post" className="stack-form" onSubmit={(e) => {
+              <form method="post" className="stack-form" onSubmit={async (e) => {
                 e.preventDefault();
                 const f = new FormData(e.currentTarget);
                 const usageLimitRaw = String(f.get("usageLimit") || "").trim();
                 const endsAtRaw = String(f.get("endsAt") || "").trim();
-                void change("POST", "/admin/coupons", {
+                const form = e.currentTarget;
+                const saved = await change("POST", "/admin/coupons", {
                   code: String(f.get("code") || "").trim(),
-                  type: String(f.get("type") || "percent"),
-                  value: Number(f.get("value") || 10),
+                  type: couponType,
+                  value: Math.round(Number(f.get("value")) * (couponType === "fixed" ? 100 : 1)),
                   minSubtotalPaise: Math.round(Number(f.get("minOrderInr") || 0) * 100),
                   ...(usageLimitRaw ? { usageLimit: Number(usageLimitRaw) } : {}),
                   ...(endsAtRaw ? { endsAt: new Date(`${endsAtRaw}T23:59:59.999Z`).toISOString() } : {}),
                   active: true,
                 }, "Coupon created.");
-                e.currentTarget.reset();
+                if (saved) form.reset();
               }}>
                 <div className="two-columns">
                   <label>Code<input name="code" placeholder="PURECAP10" required maxLength={40} /></label>
-                  <label>Type<select name="type"><option value="percent">Percent (%)</option><option value="fixed">Fixed (paise)</option></select></label>
+                  <label>Type<select name="type" value={couponType} onChange={event => setCouponType(event.target.value)}><option value="percent">Percent (%)</option><option value="fixed">Fixed (INR)</option></select></label>
                 </div>
                 <div className="two-columns">
-                  <label>Discount value<input name="value" type="number" min="1" defaultValue="10" required /></label>
+                  <label>Discount ({couponType === "percent" ? "%" : "INR"})<input name="value" type="number" min={couponType === "percent" ? 1 : 0.01} max={couponType === "percent" ? 100 : undefined} step={couponType === "percent" ? 1 : 0.01} defaultValue="10" required /></label>
                   <label>Min order (INR ₹)<input name="minOrderInr" type="number" min="0" defaultValue="0" /></label>
                 </div>
                 <div className="two-columns">
@@ -1139,18 +1172,19 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
           {canWriteSupport && (
             <section className="panel">
               <h2>Create support / return case</h2>
-              <form method="post" className="stack-form" onSubmit={(e) => {
+              <form method="post" className="stack-form" onSubmit={async (e) => {
                 e.preventDefault();
                 const f = new FormData(e.currentTarget);
                 const orderRefId = String(f.get("orderId") || "").trim();
                 const reason = String(f.get("reason") || "").trim();
-                void change("POST", "/admin/support", {
+                const form = e.currentTarget;
+                const saved = await change("POST", "/admin/support", {
                   email: String(f.get("email") || "").trim(),
                   subject: String(f.get("subject") || "").trim(),
                   ...(orderRefId ? { orderId: orderRefId } : {}),
                   ...(reason ? { reason } : {}),
                 }, "Support case created.");
-                e.currentTarget.reset();
+                if (saved) form.reset();
               }}>
                 <div className="two-columns">
                   <label>Customer email<input name="email" type="email" required maxLength={254} /></label>
@@ -1298,18 +1332,19 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
         {section === "staff" && <>
           <section className="panel">
             <h2>Provision staff account</h2>
-            <form method="post" className="stack-form" onSubmit={(e) => {
+            <form method="post" className="stack-form" onSubmit={async (e) => {
               e.preventDefault();
               const f = new FormData(e.currentTarget);
               const selectedPermissions = f.getAll("permissions").map(String);
-              void change("POST", "/admin/staff", {
+              const form = e.currentTarget;
+              const saved = await change("POST", "/admin/staff", {
                 name: String(f.get("name") || "").trim(),
                 email: String(f.get("email") || "").trim(),
                 password: String(f.get("password") || ""),
                 role: String(f.get("role") || "staff"),
                 permissions: selectedPermissions.length ? selectedPermissions : ["orders:read", "catalog:read", "inventory:read"],
               }, "Staff account created.");
-              e.currentTarget.reset();
+              if (saved) form.reset();
             }}>
               <div className="two-columns">
                 <label>Name<input name="name" required maxLength={100} /></label>
@@ -1345,9 +1380,9 @@ export function AdminConsole({ section = "dashboard", orderId }: { section?: Adm
                         {s.role === "super_admin" ? "All permissions (Super Admin)" : s.role === "vendor" ? "Vendor dashboard and assigned inventory" : `Permissions: ${(s.permissions ?? []).join(", ") || "None"}`}
                       </p>
                     </div>
-                    <button type="button" className="button secondary small" disabled={working} onClick={() => change("PATCH", `/admin/staff/${s.id}`, { blocked: !s.blocked }, `${s.name} updated.`)}>{s.blocked ? "Restore" : "Revoke"}</button>
+                    <button type="button" className="button secondary small" disabled={working || s.id === staff.user.id} onClick={() => change("PATCH", `/admin/staff/${s.id}`, { blocked: !s.blocked }, `${s.name} updated.`)}>{s.blocked ? "Restore" : "Revoke"}</button>
                   </div>
-                  {s.role !== "vendor" && <details className="admin-tools">
+                  {s.role !== "vendor" && s.id !== staff.user.id && <details className="admin-tools">
                     <summary>Edit role & permissions</summary>
                     <form
                       key={`${s.id}-${s.role}-${(s.permissions ?? []).join(",")}`}

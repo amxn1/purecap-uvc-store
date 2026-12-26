@@ -1,5 +1,5 @@
 import { gatewayConfigured, webhookConfigured } from "./config.js";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { ApiError } from "./http.js";
 
 const RAZORPAY_API = "https://api.razorpay.com/v1";
@@ -17,7 +17,7 @@ export function createRazorpayClient(config) {
   }
   if (config.razorpayClient) return config.razorpayClient;
 
-  const authHeader = `Basic ${Buffer.from(`${config.razorpayKeyId}:${config.razorpayKeySecret}`).toString("base64")}`;
+  const authHeader = `Basic ${Buffer.from(`${config.razorpayKeyId}:${config.razorpayKeySecret.trim()}`).toString("base64")}`;
 
   async function call(path, method, body, headers = {}) {
     let response;
@@ -38,8 +38,11 @@ export function createRazorpayClient(config) {
     }
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
-      const desc = "Payment provider rejected the request.";
-      const error = new ApiError(502, "PAYMENT_PROVIDER_ERROR", desc);
+      // A provider 401 concerns the store's credentials, not the shopper's login.
+      const error = response.status === 401
+        ? new ApiError(503, "PAYMENT_PROVIDER_AUTH_FAILED",
+          "Razorpay test mode is unavailable. The store needs to check its test credentials.")
+        : new ApiError(502, "PAYMENT_PROVIDER_ERROR", "Payment provider rejected the request.");
       error.rejected = response.status >= 400 && response.status < 500 && ![408, 409, 429].includes(response.status);
       throw error;
     }
@@ -47,6 +50,13 @@ export function createRazorpayClient(config) {
   }
 
   return {
+    async checkCredentials() {
+      // A unique receipt avoids listing existing orders or creating a test order.
+      const result = await call(`/orders?count=1&receipt=PC-${randomUUID()}`, "GET");
+      if (result?.entity !== "collection" || !Array.isArray(result.items)) {
+        throw new ApiError(502, "INVALID_PROVIDER_RESPONSE", "Unexpected Razorpay response.");
+      }
+    },
     createOrder({ amountPaise, currency = "INR", receipt, notes }) {
       return call("/orders", "POST", {
         amount: amountPaise,
@@ -58,6 +68,9 @@ export function createRazorpayClient(config) {
     fetchPayment(paymentId) {
       return call(`/payments/${encodeURIComponent(paymentId)}`, "GET");
     },
+    fetchRefund(refundId) {
+      return call(`/refunds/${encodeURIComponent(refundId)}`, "GET");
+    },
     createRefund({ paymentId, amountPaise, notes, idempotencyKey }) {
       return call(`/payments/${encodeURIComponent(paymentId)}/refund`, "POST", {
         amount: amountPaise,
@@ -68,7 +81,7 @@ export function createRazorpayClient(config) {
 }
 
 export function verifyCheckoutSignature(config, { razorpayOrderId, razorpayPaymentId, razorpaySignature }) {
-  const expected = createHmac("sha256", config.razorpayKeySecret)
+  const expected = createHmac("sha256", config.razorpayKeySecret.trim())
     .update(`${razorpayOrderId}|${razorpayPaymentId}`)
     .digest("hex");
   return safeEqualHex(expected, razorpaySignature);
@@ -76,7 +89,7 @@ export function verifyCheckoutSignature(config, { razorpayOrderId, razorpayPayme
 
 export function verifyWebhookSignature(config, rawBody, signatureHeader) {
   if (!webhookConfigured(config) || !Buffer.isBuffer(rawBody) || !rawBody.length) return false;
-  const secret = config.razorpayWebhookSecret;
+  const secret = config.razorpayWebhookSecret.trim();
   const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
   return safeEqualHex(expected, signatureHeader);
 }

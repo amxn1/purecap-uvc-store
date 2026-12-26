@@ -1,3 +1,4 @@
+import { siteUrl } from "@/lib/api-base";
 import { headers } from "next/headers";
 import Link from "next/link";
 import type { Metadata } from "next";
@@ -52,11 +53,8 @@ export default async function ProductPage({ params, searchParams }: Props) {
   const featuredProduct = chosen ? {
     ...product,
     variants: [chosen, ...product.variants.filter((item) => item.id !== chosen.id)],
-  } : product.isDemo && slug === "purecap-one" ? {
-    ...product,
-    gallery: [...product.gallery, { url: "/images/purecap-cap.webp", alt: "Close-up of the PureCap bottle cap and its status light" }],
   } : product;
-  const base = process.env.NEXT_PUBLIC_SITE_URL ?? "https://purecap.cv";
+  const base = siteUrl();
   const ratingCount = product.ratingSummary?.count ?? 0;
   const data = {
     "@context": "https://schema.org",

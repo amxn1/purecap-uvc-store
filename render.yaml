@@ -12,7 +12,7 @@ services:
       - key: TRUST_PROXY_HOPS
         value: "1"
       - key: FRONTEND_ORIGIN
-        value: https://purecap-uvc-store.vercel.app
+        value: https://purecap.cv
       - key: MONGODB_URI
         sync: false
       - key: JWT_ACCESS_SECRET

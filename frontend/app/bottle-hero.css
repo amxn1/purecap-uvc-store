@@ -31,7 +31,15 @@
   --round: clamp(20px, 2vw, 32px);
   padding-top: 0;
 }
-.pc-home .pc-hero { min-height: max(560px, 100svh - var(--nav-height) - var(--edge)); }
+/* Keep the first slide's controls above the fixed consent or install bar. */
+body:has(.pwa-mobile-bar) .pc-home { --bar-space: 76px; }
+body:has(.usage-choice:not(.usage-settings)) .pc-home { --bar-space: 154px; }
+@media (max-width: 720px) {
+  body:has(.usage-choice:not(.usage-settings)) .pc-home { --bar-space: 216px; }
+}
+.pc-home .pc-hero {
+  min-height: max(500px, 100svh - var(--nav-height) - var(--edge) - var(--bar-space, 0px));
+}
 .model-tabs {
   position: absolute;
   z-index: 2;
@@ -342,7 +350,7 @@
 .pc-quote blockquote { margin: 0; }
 
 @media (max-aspect-ratio: 5/4) {
-  .pc-intro .pc-photo, .pc-details .pc-photo { object-fit: fill; }
+  .pc-intro .pc-photo, .pc-details .pc-photo { object-fit: cover; }
 }
 @media (max-width: 860px) {
   .pc-details ul { margin-top: 1.1em; gap: .58em; }
@@ -399,13 +407,26 @@
   .pc-copy { padding-block: 96px 28px; }
   .pc-options .pc-sample { height: 145px; }
 }
-@media (min-aspect-ratio: 1/1) and (min-width: 621px) {
-  .pc-intro::before, .pc-details::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, #14291e8c, transparent 54%); }
-}
-@media (max-aspect-ratio: 1/1), (max-width: 620px) {
-  .pc-home .pc-copy { color: #14261c; text-shadow: none; }
-  .pc-home .pc-copy .pc-pill { background: var(--forest); color: white; }
-}
 @media (prefers-reduced-motion: reduce) {
   .pc-studio, .pc-studio *, .pc-studio *::after, .pc-poster-cap { animation: none !important; transition: none !important; }
 }
+
+.pc-studio .pc-hero h1 { text-shadow: 0 2px 12px #112f27a6, 0 1px 3px #112f27; }
+.pc-studio .pc-toggle, .pc-home .pc-controls .pc-arrow { color: white; background: #173e35; }
+.pc-home .pc-finishes .pc-arrow { color: var(--ink); }
+.pc-home .pc-copy { text-shadow: none; color: #132e26; }
+.pc-home .pc-copy .pc-pill { color: white; background: #173e35; }
+.pc-home .pc-copy .pc-pill:hover, .pc-home .pc-controls .pc-arrow:hover { background: #285a48; }
+.pc-home :is(.pc-intro,.pc-details)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, #f6faf1ed 0%, #f6faf1cc 42%, transparent 62%);
+  pointer-events: none;
+}
+.pc-home .pc-copy { position: relative; }
+@media (max-aspect-ratio: 1/1), (max-width: 620px) {
+  .pc-home :is(.pc-intro,.pc-details)::before { background: linear-gradient(#f6faf1ed 0%, #f6faf1cc 54%, transparent 78%); }
+}
+.pc-render [role="button"]:focus-visible { outline: 3px solid #173e35; outline-offset: 3px; }

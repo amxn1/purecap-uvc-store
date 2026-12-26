@@ -6,7 +6,7 @@ function integer(value, fallback) {
 
 export function getConfig(env = process.env) {
   const production = env.NODE_ENV === "production";
-  if (env.RAZORPAY_TEST_ONLY === "true" && !testKey.test(env.RAZORPAY_KEY_ID || "")) {
+  if (env.RAZORPAY_TEST_ONLY === "true" && !testKey.test((env.RAZORPAY_KEY_ID || "").trim())) {
     throw new Error("Test checkout requires a Razorpay test key.");
   }
   const rawOrigins = (env.FRONTEND_ORIGIN || env.CLIENT_URL || "http://localhost:3000")
@@ -48,9 +48,9 @@ export function getConfig(env = process.env) {
     cloudinaryApiSecret: env.CLOUDINARY_API_SECRET || "",
     pinPrefixes,
     shippingFeePaise,
-    razorpayKeyId: env.RAZORPAY_KEY_ID || "",
-    razorpayKeySecret: env.RAZORPAY_KEY_SECRET || "",
-    razorpayWebhookSecret: env.RAZORPAY_WEBHOOK_SECRET || "",
+    razorpayKeyId: (env.RAZORPAY_KEY_ID || "").trim(),
+    razorpayKeySecret: (env.RAZORPAY_KEY_SECRET || "").trim(),
+    razorpayWebhookSecret: (env.RAZORPAY_WEBHOOK_SECRET || "").trim(),
     reservationTtlMinutes,
     seedAdminEmail: (env.SEED_ADMIN_EMAIL || "").trim().toLowerCase(),
     seedAdminPassword: env.SEED_ADMIN_PASSWORD || "",

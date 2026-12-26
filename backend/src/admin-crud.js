@@ -1,5 +1,5 @@
 import { releaseExpiredReservations } from "./reservations.js";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import { z } from "zod";
@@ -151,16 +151,16 @@ const ticketPatch = z.object({
 const allowedImageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/avif"]);
 const maxImageBytes = 10 * 1024 * 1024;
 const mediaSignSchema = z.object({
-  folder: z.string().trim().min(1).max(60).regex(/^[a-zA-Z0-9/_-]+$/).default("purecap"),
+  folder: z.literal("purecap").default("purecap"),
   files: z.array(z.object({
     filename: z.string().trim().min(1).max(200),
     contentType: z.string().trim().max(100),
     sizeBytes: z.coerce.number().int().min(1).max(100_000_000),
-  }).strict()).max(20).optional(),
+  }).strict()).min(1).max(20),
 }).strict();
 
-function signCloudinaryFolder(config, folder, timestamp) {
-  const toSign = `folder=${folder}&timestamp=${timestamp}${config.cloudinaryApiSecret}`;
+function signCloudinaryFolder(config, folder, timestamp, publicId) {
+  const toSign = `folder=${folder}&overwrite=false&public_id=${publicId}&timestamp=${timestamp}${config.cloudinaryApiSecret}`;
   return createHash("sha1").update(toSign).digest("hex");
 }
 
@@ -172,7 +172,7 @@ export function adminCrudHandlers(config) {
       await releaseExpiredReservations();
       const kindQuery = req.query?.kind;
       const filter = kindQuery === "sellable" || kindQuery === "spare"
-        ? { kind: kindQuery === "sellable" ? { $ne: "spare" } : "spare" }
+        ? { kind: kindQuery }
         : {};
       const lots = await Inventory.find(filter).sort({ updatedAt: -1 }).limit(100).lean();
       const variants = await Variant.find({ _id: { $in: lots.map((l) => l.variantId) } }).lean();
@@ -250,21 +250,26 @@ export function adminCrudHandlers(config) {
     async patchInventory(req, res) {
       assertDbReady();
       const input = inventoryPatch.parse(req.body);
-      const lot = await Inventory.findById(req.params.id);
-      if (!lot) throw new ApiError(404, "INVENTORY_NOT_FOUND", "Inventory lot not found.");
-      if (input.onHand !== undefined && input.onHand !== lot.onHand) {
-        const delta = input.onHand - lot.onHand;
-        lot.onHand = input.onHand;
-        lot.movements.push({
-          actorId: req.user._id,
-          kind: "adjustment",
-          quantity: delta,
-          reason: input.reason || "Admin stock adjustment",
-        });
-      }
-      if (input.lowStockThreshold !== undefined) lot.lowStockThreshold = input.lowStockThreshold;
-      if (input.kind !== undefined) lot.kind = input.kind;
-      await lot.save();
+      const lot = await mongoose.connection.transaction(async session => {
+        const lot = await Inventory.findById(req.params.id).session(session);
+        if (!lot) throw new ApiError(404, "INVENTORY_NOT_FOUND", "Inventory lot not found.");
+        if (input.onHand !== undefined && input.onHand !== lot.onHand) {
+          const delta = input.onHand - lot.onHand;
+          lot.onHand = input.onHand;
+          lot.movements.push({
+            actorId: req.user._id,
+            kind: "adjustment",
+            quantity: delta,
+            reason: input.reason || "Admin stock adjustment",
+          });
+        }
+        if (input.lowStockThreshold !== undefined) lot.lowStockThreshold = input.lowStockThreshold;
+        if (input.kind === "spare" && lot.reserved > 0) {
+          throw new ApiError(409, "RESERVED_LOT", "Reserved stock must remain sellable.");
+        }
+        if (input.kind !== undefined) lot.kind = input.kind;
+        return lot.save({ session });
+      });
       await recordAudit(req, { action: "inventory.adjust", targetType: "Inventory", targetId: lot._id, metadata: { onHand: lot.onHand, kind: lot.kind, reason: input.reason } });
       return send(res, {
         id: String(lot._id),
@@ -281,17 +286,19 @@ export function adminCrudHandlers(config) {
     async holdInventory(req, res) {
       assertDbReady();
       const { reason } = inventoryHoldBody.parse(req.body || {});
-      const lot = await Inventory.findById(req.params.id);
-      if (!lot) throw new ApiError(404, "INVENTORY_NOT_FOUND", "Inventory lot not found.");
-      lot.status = "held";
-      if (reason !== undefined) lot.holdReason = reason;
-      lot.movements.push({
-        actorId: req.user._id,
-        kind: "hold",
-        quantity: lot.onHand,
-        reason: reason || "Quality hold",
+      const lot = await mongoose.connection.transaction(async session => {
+        const lot = await Inventory.findById(req.params.id).session(session);
+        if (!lot) throw new ApiError(404, "INVENTORY_NOT_FOUND", "Inventory lot not found.");
+        lot.status = "held";
+        if (reason !== undefined) lot.holdReason = reason;
+        lot.movements.push({
+          actorId: req.user._id,
+          kind: "hold",
+          quantity: lot.onHand,
+          reason: reason || "Quality hold",
+        });
+        return lot.save({ session });
       });
-      await lot.save();
       const [affectedOrders, affectedShipments] = await Promise.all([
         Order.find({ "allocations.inventoryId": lot._id }).select("reference fulfillmentStatus paymentStatus").limit(50).lean(),
         Shipment.find({ "lines.inventoryId": lot._id, status: { $in: ["shipped", "delivered"] } }).select("orderId carrier trackingId status").limit(50).lean(),
@@ -313,17 +320,19 @@ export function adminCrudHandlers(config) {
     async releaseInventory(req, res) {
       assertDbReady();
       const { reason } = inventoryHoldBody.parse(req.body || {});
-      const lot = await Inventory.findById(req.params.id);
-      if (!lot) throw new ApiError(404, "INVENTORY_NOT_FOUND", "Inventory lot not found.");
-      lot.status = "available";
-      lot.holdReason = undefined;
-      lot.movements.push({
-        actorId: req.user._id,
-        kind: "unhold",
-        quantity: lot.onHand,
-        reason: reason || "Quality release",
+      const lot = await mongoose.connection.transaction(async session => {
+        const lot = await Inventory.findById(req.params.id).session(session);
+        if (!lot) throw new ApiError(404, "INVENTORY_NOT_FOUND", "Inventory lot not found.");
+        lot.status = "available";
+        lot.holdReason = undefined;
+        lot.movements.push({
+          actorId: req.user._id,
+          kind: "unhold",
+          quantity: lot.onHand,
+          reason: reason || "Quality release",
+        });
+        return lot.save({ session });
       });
-      await lot.save();
       await recordAudit(req, { action: "inventory.release", targetType: "Inventory", targetId: lot._id, metadata: { lotCode: lot.lotCode, reason } });
       return send(res, { id: String(lot._id), status: lot.status });
     },
@@ -588,10 +597,6 @@ export function adminCrudHandlers(config) {
       }
       const { folder, files } = mediaSignSchema.parse(req.body || {});
       const timestamp = Math.floor(Date.now() / 1000);
-      const signature = signCloudinaryFolder(config, folder, timestamp);
-      if (!files) {
-        return send(res, { cloudName: config.cloudinaryCloudName, apiKey: config.cloudinaryApiKey, timestamp, folder, signature });
-      }
       const results = files.map((file) => {
         if (!allowedImageTypes.has(file.contentType)) {
           return { filename: file.filename, ok: false, error: "Unsupported image type. Use JPEG, PNG, WebP or AVIF." };
@@ -599,17 +604,19 @@ export function adminCrudHandlers(config) {
         if (file.sizeBytes > maxImageBytes) {
           return { filename: file.filename, ok: false, error: "File exceeds the 10 MB limit." };
         }
+        const publicId = randomUUID();
         return {
+          publicId,
           filename: file.filename,
           ok: true,
           cloudName: config.cloudinaryCloudName,
           apiKey: config.cloudinaryApiKey,
           timestamp,
           folder,
-          signature,
+          signature: signCloudinaryFolder(config, folder, timestamp, publicId),
         };
       });
-      return send(res, { cloudName: config.cloudinaryCloudName, apiKey: config.cloudinaryApiKey, timestamp, folder, signature, files: results });
+      return send(res, { cloudName: config.cloudinaryCloudName, apiKey: config.cloudinaryApiKey, timestamp, folder, files: results });
     },
     async triggerAbandonedCarts(req, res) {
       assertDbReady();

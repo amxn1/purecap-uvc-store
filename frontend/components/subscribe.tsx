@@ -1,10 +1,12 @@
 "use client";
 
+import { useStore } from "./store-state";
 import { ArrowRight } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { errorMessage, post } from "@/lib/api";
 
 export function Subscribe({ unsubscribe = false }: { unsubscribe?: boolean }) {
+  const { customer } = useStore();
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [urlToken, setUrlToken] = useState("");
@@ -25,10 +27,10 @@ export function Subscribe({ unsubscribe = false }: { unsubscribe?: boolean }) {
       if (unsubscribe) {
         const token = String(fields.get("token") || "").trim();
         const email = String(fields.get("email") || "").trim();
-        await post("/newsletter/unsubscribe", token ? { token } : { email });
+        await post("/newsletter/unsubscribe", token ? { token } : { email }, token ? undefined : customer?.accessToken);
         setMessage("Your preference has been updated.");
       } else {
-        await post("/newsletter/subscribe", { email: String(fields.get("email") || "").trim(), consent: true });
+        await post("/newsletter/subscribe", { email: String(fields.get("email") || "").trim(), consent: fields.get("consent") === "on" });
         setMessage("Thanks. Your subscription is recorded.");
       }
       form.reset();

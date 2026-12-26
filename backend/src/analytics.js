@@ -104,7 +104,7 @@ export function analyticsHandlers(config) {
         },
       ]),
       Inventory.aggregate([
-        { $match: { kind: { $ne: "spare" } } },
+        { $match: { kind: "sellable" } },
         {
           $group: {
             _id: "$variantId",

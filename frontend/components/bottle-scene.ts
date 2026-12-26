@@ -96,8 +96,8 @@ export function mountBottle({ host, canvas, context, colorRef, activeRef, scaleR
   const visibility = new IntersectionObserver(([entry]) => {
     if (entry.isIntersecting === visible) return;
     visible = entry.isIntersecting;
-    if (visible) raf = requestAnimationFrame(animate);
-    else cancelAnimationFrame(raf);
+    if (visible) wake();
+    else stop();
   });
   let visible = true;
   visibility.observe(host);
@@ -118,9 +118,7 @@ export function mountBottle({ host, canvas, context, colorRef, activeRef, scaleR
   scene.environment = envTex;
   if (showToggle) scene.environmentIntensity = 0.48;
 
-  let resized = true;
   const syncSize = () => {
-    resized = true;
     const w = Math.max(1, host.clientWidth);
     const h = Math.max(1, host.clientHeight);
     camera.aspect = w / h;
@@ -128,7 +126,7 @@ export function mountBottle({ host, canvas, context, colorRef, activeRef, scaleR
     renderer.setSize(w, h, false);
   };
   syncSize();
-  const ro = new ResizeObserver(syncSize);
+  const ro = new ResizeObserver(() => { syncSize(); wake(); });
   ro.observe(host);
 
   // Studio Lighting
@@ -396,7 +394,6 @@ export function mountBottle({ host, canvas, context, colorRef, activeRef, scaleR
   let targetRotX = showToggle ? -0.365 : 0.1;
   let curRotY = targetRotY;
   let curRotX = targetRotX;
-  let userRotated = false;
   let curLift = open.current ? 1 : 0;
   let curScale = scaleRef.current;
 
@@ -418,7 +415,7 @@ export function mountBottle({ host, canvas, context, colorRef, activeRef, scaleR
     dragDistance += Math.hypot(dx, dy);
     lastX = e.clientX;
     lastY = e.clientY;
-    if (dragDistance > 3) userRotated = true;
+    wake();
     targetRotY += dx * 0.011;
     targetRotX = Math.max(-1.25, Math.min(1.25, targetRotX + dy * 0.009));
   };
@@ -444,19 +441,42 @@ export function mountBottle({ host, canvas, context, colorRef, activeRef, scaleR
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let raf = 0;
   let initialRendered = false;
-  const startTime = performance.now();
-  const animate = (now: number) => {
-    raf = requestAnimationFrame(animate);
-    if (!activeRef.current && initialRendered) return;
-    if (reducedMotion && initialRendered && !resized && curRotX === targetRotX && curRotY === targetRotY &&
-        curLift === Number(open.current) && curScale === scaleRef.current && color === colorRef.current) return;
-    resized = false;
-    const elapsed = reducedMotion ? 0 : (now - startTime) / 1000;
-    const ease = reducedMotion ? 1 : 0.16;
-    if (!userRotated) {
-      targetRotY = Math.sin(elapsed * 0.55) * 0.14;
-      targetRotX = (showToggle ? -0.365 : 0.1) + Math.sin(elapsed * 0.4) * 0.03;
+  let lost = false;
+  function stop() {
+    cancelAnimationFrame(raf);
+    raf = 0;
+  }
+  function wake() {
+    if (visible && !lost && !raf && (activeRef.current || !initialRendered)) {
+      raf = requestAnimationFrame(animate);
     }
+  }
+  function rotate(event: KeyboardEvent) {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "ArrowLeft") targetRotY -= 0.25;
+    if (event.key === "ArrowRight") targetRotY += 0.25;
+    if (event.key === "ArrowUp") targetRotX = Math.max(-1.25, targetRotX - 0.2);
+    if (event.key === "ArrowDown") targetRotX = Math.min(1.25, targetRotX + 0.2);
+    wake();
+  }
+  function loseContext(event: Event) {
+    event.preventDefault();
+    lost = true;
+    stop();
+    setReady(false);
+  }
+  function restoreContext() {
+    lost = false;
+    initialRendered = false;
+    syncSize();
+    wake();
+  }
+  function animate() {
+    raf = 0;
+    if (lost || !visible || (!activeRef.current && initialRendered)) return;
+    const ease = reducedMotion ? 1 : 0.16;
     curRotY += (targetRotY - curRotY) * ease;
     curRotX += (targetRotX - curRotX) * ease;
     curLift += (Number(open.current) - curLift) * ease;
@@ -470,9 +490,9 @@ export function mountBottle({ host, canvas, context, colorRef, activeRef, scaleR
     capMat.color.lerp(targetColor, tintEase);
 
     bottleRoot.scale.set(curScale * (showToggle ? 1.09 : 1), curScale, curScale);
-    bottleRoot.position.y = -1.95 + 1.75 * curScale + Math.sin(elapsed * 1.5) * 0.04;
+    bottleRoot.position.y = -1.95 + 1.75 * curScale;
     bottleRoot.rotation.set(curRotX, curRotY, 0);
-    capGroup.position.y = capSeatedY + curLift * (0.62 + Math.sin(elapsed * 2) * 0.03);
+    capGroup.position.y = capSeatedY + curLift * 0.62;
     capGroup.rotation.set(0.16 * curLift, curLift * Math.PI * 2, -0.22 * curLift);
 
     renderer.render(scene, camera);
@@ -480,12 +500,24 @@ export function mountBottle({ host, canvas, context, colorRef, activeRef, scaleR
       setReady(true);
       initialRendered = true;
     }
-  };
+    const changes = [curRotY - targetRotY, curRotX - targetRotX, curLift - Number(open.current),
+      curScale - scaleRef.current, bodyMat.color.r - targetColor.r, bodyMat.color.g - targetColor.g,
+      bodyMat.color.b - targetColor.b];
+    if (changes.some(change => Math.abs(change) > 0.0005)) wake();
+  }
 
-  raf = requestAnimationFrame(animate);
+  canvas.addEventListener("webglcontextlost", loseContext);
+  canvas.addEventListener("webglcontextrestored", restoreContext);
+  host.addEventListener("bottlechange", wake);
+  host.addEventListener("keydown", rotate);
+  wake();
 
   return () => {
-    cancelAnimationFrame(raf);
+    stop();
+    canvas.removeEventListener("webglcontextlost", loseContext);
+    canvas.removeEventListener("webglcontextrestored", restoreContext);
+    host.removeEventListener("bottlechange", wake);
+    host.removeEventListener("keydown", rotate);
     visibility.disconnect();
     ro.disconnect();
     scene.traverse((object) => {

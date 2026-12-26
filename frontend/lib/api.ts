@@ -1,6 +1,6 @@
 import { apiBaseUrl } from "./api-base";
 
-export type PageMeta = { page: number; limit: number; total: number };
+type PageMeta = { page: number; limit: number; total: number };
 
 export class ApiError extends Error {
   constructor(message: string, public readonly status: number) {
@@ -10,7 +10,14 @@ export class ApiError extends Error {
 
 type Options = RequestInit & { token?: string; next?: { revalidate: number } };
 
-async function request(path: string, options: Options) {
+type RefreshHandler = (token: string) => Promise<string | null>;
+let refresh: RefreshHandler | undefined;
+export function registerRefresh(handler: RefreshHandler) {
+  refresh = handler;
+  return () => { if (refresh === handler) refresh = undefined; };
+}
+
+async function request(path: string, options: Options, retry = true): Promise<Response> {
   const { token, ...init } = options;
   const headers = new Headers(init.headers);
   if (init.body) headers.set("Content-Type", "application/json");
@@ -21,6 +28,10 @@ async function request(path: string, options: Options) {
     response = await fetch(`${endpoint}${path}`, { ...init, headers, credentials: init.credentials ?? "include" });
   } catch {
     throw new ApiError("The store service is unavailable. Try again after the API is running.", 0);
+  }
+  if (response.status === 401 && token && retry && refresh && !path.endsWith("/logout")) {
+    const updated = await refresh(token);
+    if (updated && !options.signal?.aborted) return request(path, { ...options, token: updated }, false);
   }
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
@@ -44,8 +55,8 @@ export async function downloadCsv(path: string, token: string, filename: string)
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function post<T>(path: string, body: unknown, token?: string) {
-  return api<T>(path, { method: "POST", body: JSON.stringify(body), token });
+export function post<T>(path: string, body: unknown, token?: string, signal?: AbortSignal) {
+  return api<T>(path, { method: "POST", body: JSON.stringify(body), token, signal });
 }
 
 export function errorMessage(error: unknown) {

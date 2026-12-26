@@ -8,5 +8,5 @@ export const metadata = { title: "Staff console", robots: { index: false, follow
 export default async function AdminSectionPage({ params }: { params: Promise<{ section: string }> }) {
   const { section } = await params;
   if (!sections.includes(section)) notFound();
-  return <AdminConsole section={section as AdminSection} />;
+  return <AdminConsole key={section} section={section as AdminSection} />;
 }

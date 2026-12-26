@@ -34,15 +34,10 @@ export function PureCapBottle3D({
 
   useEffect(() => {
     activeRef.current = isActive;
-  }, [isActive]);
-
-  useEffect(() => {
     scaleRef.current = scale;
-  }, [scale]);
-
-  useEffect(() => {
     colorRef.current = color;
-  }, [color]);
+    hostRef.current?.dispatchEvent(new Event("bottlechange"));
+  }, [capOpen, color, scale, isActive]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -85,6 +80,17 @@ export function PureCapBottle3D({
         )}
         <div
           ref={hostRef}
+          role="button"
+          tabIndex={0}
+          aria-label="Bottle cap"
+          aria-pressed={capOpen}
+          aria-description="Press Enter or Space to toggle the cap. Use arrow keys to rotate the bottle."
+          onKeyDown={event => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              if (!event.repeat) toggle();
+            }
+          }}
           className={className}
           title={ready ? "Drag to rotate · Click to open or close the cap" : undefined}
           style={{ width: "100%", height: "100%", cursor: ready ? "grab" : "auto", touchAction: "pan-y", position: "relative" }}

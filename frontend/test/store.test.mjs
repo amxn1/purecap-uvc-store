@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { checkoutResult, canFulfill } from "../lib/order-status.ts";
-import { apiBaseUrl } from "../lib/api-base.ts";
+import { apiBaseUrl, siteUrl } from "../lib/api-base.ts";
 
 test("consent gates analytics, excludes sensitive routes and deduplicates checkout events", async t => {
   const saved = process.env;
@@ -76,4 +76,21 @@ test("server requests resolve the separate API and normalize service bindings", 
   delete process.env.BACKEND_API_URL;
   process.env.NEXT_PUBLIC_API_BASE_URL = "/api";
   assert.equal(apiBaseUrl(), "http://localhost:3000/api");
+});
+
+test("blank site settings and browser API paths are normalized without exposing the server binding", t => {
+  const saved = process.env;
+  process.env = { NEXT_PUBLIC_SITE_URL: " ", NEXT_PUBLIC_API_BASE_URL: " " };
+  t.after(() => { process.env = saved; delete globalThis.window; });
+  assert.equal(siteUrl(), "https://purecap.cv");
+  assert.equal(apiBaseUrl(), "http://localhost:5000/api");
+  process.env.NEXT_PUBLIC_API_BASE_URL = " https://api.example.test/// ";
+  assert.equal(apiBaseUrl(), "https://api.example.test/api");
+  process.env.BACKEND_API_URL = "http://private-service/";
+  globalThis.window = {};
+  assert.equal(apiBaseUrl(), "https://api.example.test/api");
+  process.env.NEXT_PUBLIC_API_BASE_URL = "/proxy/api///";
+  assert.equal(apiBaseUrl(), "/proxy/api");
+  process.env.NEXT_PUBLIC_API_BASE_URL = "";
+  assert.equal(apiBaseUrl(), "/api");
 });

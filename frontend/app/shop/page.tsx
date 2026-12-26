@@ -1,3 +1,4 @@
+import { siteUrl } from "@/lib/api-base";
 import { headers } from "next/headers";
 import Link from "next/link";
 import type { Metadata } from "next";
@@ -49,7 +50,7 @@ export default async function Shop({ searchParams }: { searchParams: Promise<Sea
     copy.set("page", String(next));
     return `/shop?${copy}`;
   }
-  const base = process.env.NEXT_PUBLIC_SITE_URL ?? "https://purecap.cv";
+  const base = siteUrl();
   const collectionJsonLd = {
     "@context": "https://schema.org",
     "@type": "CollectionPage",

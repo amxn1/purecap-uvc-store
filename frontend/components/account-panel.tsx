@@ -9,7 +9,7 @@ import { useResource } from "@/lib/resource";
 import { OrderSummary, OrderTable, type Order } from "./order-details";
 import { useStore, type Session } from "./store-state";
 
-export const accountSections = ["orders", "addresses", "wishlist", "profile", "feedback"] as const;
+const accountSections = ["orders", "addresses", "wishlist", "profile", "feedback"] as const;
 type Section = typeof accountSections[number];
 type Address = { id: string; name: string; phone: string; line1: string; line2?: string; city: string; state: string; pincode: string };
 type Wish = { variantId: string; slug: string; title: string; color: string };

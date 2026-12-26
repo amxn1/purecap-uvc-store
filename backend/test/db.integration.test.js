@@ -70,7 +70,7 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
   assert.equal((await ready.json()).data.catalogMode, "mongodb");
 
   await t.test("shared authentication counters respect identity, purpose, expiry and concurrent requests", async t => {
-    const now = 1800000000000;
+    const now = (Math.floor(Date.now() / 900000) + 1) * 900000;
     t.mock.method(Date, "now", () => now);
     const headers = new Headers();
     const email = "counter@purecap.test";
@@ -81,7 +81,8 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
     assert.equal(headers.get("retry-after"), "900");
     await reserve("recovery");
     await limitIdentity(config, "staff-login", "other@purecap.test", 2, headers);
-    const rows = await mongoose.model("AuthWindow").find().lean();
+    const rows = await mongoose.model("AuthWindow").find({ expiresAt: new Date(now + 900000) }).lean();
+    assert.equal(rows.length, 3);
     assert.ok(rows.every(row => row.expiresAt.getTime() === now + 900000));
     assert.doesNotMatch(JSON.stringify(rows), /@purecap/);
     Date.now.mock.mockImplementation(() => now + 900001);
@@ -652,7 +653,7 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
       await t.test("hosted test checkout verifies Razorpay without storing sales or touching inventory", async t => {
         const origin = "https://purecap.cv";
         const hosted = { ...rzpConfig, production: true, frontendOrigin: origin, frontendOrigins: [origin],
-          razorpayKeyId: "rzp_test_example", razorpayWebhookSecret: "" };
+          razorpayKeyId: "rzp_test_example", razorpayWebhookSecret: rzpWebhookSecret };
         const web = createApp(hosted).listen(0, "127.0.0.1");
         await once(web, "listening");
         t.after(() => { paymentState = "captured"; web.close(); });
@@ -680,6 +681,21 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
         original.amount += 1;
         assert.equal((await post("verify", verify)).status, 422);
         original.amount -= 1;
+        const signedCapture = amount => {
+          const raw = JSON.stringify({ event: "payment.captured", payload: { payment: { entity: {
+            order_id: razorpayOrderId, id: razorpayPaymentId, amount, currency: "INR", status: "captured",
+          } } } });
+          return fetch("http://127.0.0.1:" + web.address().port + "/api/webhooks/payments/razorpay", {
+            method: "POST", body: raw, headers: {
+              "Content-Type": "application/json", "X-Razorpay-Event-Id": "hosted-" + amount,
+              "X-Razorpay-Signature": createHmac("sha256", rzpWebhookSecret).update(raw).digest("hex"),
+            },
+          });
+        };
+        assert.equal((await signedCapture(original.amount + 1)).status, 422);
+        assert.equal((await signedCapture(original.amount)).status, 200);
+        assert.equal((await (await signedCapture(original.amount)).json()).data.duplicate, true);
+        paymentState = "authorized"; // The signed webhook already confirmed this test payment.
         const result = (await (await post("verify", verify)).json()).data;
         assert.ok(result.isolated && result.paymentStatus === "paid");
         assert.equal((await post("verify", verify)).status, 200);
@@ -711,6 +727,16 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
         } finally {
           rzpConfig.razorpayClient.createOrder = original;
         }
+      });
+
+      await t.test("a failed attempt insert releases reserved stock", async t => {
+        t.mock.method(PaymentAttempt, "create", async () => { throw new Error("Simulated insert failure"); });
+        const response = await payFetch("/checkout/session", jsonReq("POST", {
+          items: [{ variantId: limitedVarId, quantity: 1 }], shippingAddress: address,
+          guestEmail: "insert@purecap.test", idempotencyKey: "attempt-insert-failure",
+        }));
+        assert.equal(response.status, 500);
+        assert.equal((await Inventory.findOne({ variantId: limitedVarId })).reserved, 0);
       });
 
       // Concurrent last-unit checkout contention: exactly 1 succeeds, 1 gets 409
@@ -819,7 +845,7 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
       assert.equal(verifiedData.paymentStatus, "paid");
       assert.ok(verifiedData.trackingToken);
 
-      const tracked = await payFetch(`/orders/track/${encodeURIComponent(verifiedData.trackingToken)}`);
+      const tracked = await payFetch("/orders/track", jsonReq("POST", { token: verifiedData.trackingToken }));
       assert.equal(tracked.status, 200);
       assert.equal((await tracked.json()).data.reference, winner.reference);
 
@@ -849,7 +875,11 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
 
       assert.equal((await webhook("capture-partial", "order.paid", capturePayload)).status, 200);
       assert.equal((await Order.findById(winner.orderId)).paymentStatus, "partially_refunded");
-      assert.equal((await Inventory.findOne({ variantId: limitedVarId })).reserved, 1);
+      const reservedLot = await Inventory.findOne({ variantId: limitedVarId });
+      assert.equal(reservedLot.reserved, 1);
+      const move = await payFetch("/admin/inventory/" + reservedLot.id, jsonReq("PATCH", { kind: "spare" }, adminHeaders));
+      assert.equal(move.status, 409);
+      assert.equal((await Inventory.findById(reservedLot._id)).kind, "sellable");
       const restRefund = await payFetch(`/admin/orders/${winner.orderId}/refunds`, jsonReq("POST", {
         amountPaise: winner.amountPaise - 100000,
         reason: "Remaining refund",
@@ -868,7 +898,7 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
         assert.equal((await PaymentAttempt.findOne({ orderId: winner.orderId })).status, "refunded");
       });
 
-      // Test failed webhook stock release + webhook deduplication + reservation expiration
+      // Test retention after one failed attempt + webhook deduplication + reservation expiration
       const lot = await Inventory.findOne({ variantId: limitedVarId });
       lot.onHand = 3;
       await lot.save();
@@ -910,7 +940,9 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
       assert.equal((await dupHook.json()).data.duplicate, true);
 
       const updatedLotAfterFail = await Inventory.findById(lot._id);
-      assert.equal(updatedLotAfterFail.reserved, 0);
+      assert.equal(updatedLotAfterFail.reserved, 1);
+      await Reservation.updateOne({ orderId: failSession.orderId }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+      assert.equal(await releaseExpiredReservations(), 1);
 
       // Reservation expiry cleanup
       const expSessionRes = await payFetch("/checkout/session", jsonReq("POST", {
@@ -1022,6 +1054,14 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
         assert.equal(data.status, "pending");
         assert.equal(data.refundedPaise, 0);
         assert.equal((await ship()).status, 409);
+        const reconcile = () => payFetch("/admin/refunds/" + data.id + "/reconcile", jsonReq("POST", {}, adminHeaders));
+        const remote = { id: data.providerRefundId, payment_id: "pay_dispatch", currency: "INR",
+          amount: data.amountPaise + 1, status: "failed" };
+        rzpConfig.razorpayClient.fetchRefund = async () => remote;
+        assert.equal((await reconcile()).status, 409);
+        remote.amount = data.amountPaise;
+        assert.equal((await (await reconcile()).json()).data.status, "failed");
+        assert.equal((await reconcile()).status, 200);
         assert.equal((await webhook("refund-failed", "refund.failed", { refund: { entity: { id: data.providerRefundId } } })).status, 200);
         assert.equal((await ship()).status, 201);
         const second = await payFetch(route + "/refunds", jsonReq("POST", { idempotencyKey: "second-refund" }, adminHeaders));
@@ -1070,6 +1110,18 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
         } finally {
           rzpConfig.razorpayClient.createRefund = original;
         }
+      });
+
+      await t.test("a late capture reclaims an expired coupon once across distinct signed events", async () => {
+        const payload = { payment: { entity: { order_id: couponFailSession.razorpayOrderId, id: "pay_late_coupon",
+          amount: couponFailSession.amountPaise, currency: "INR", status: "captured" } } };
+        assert.equal((await webhook("coupon-late", "payment.captured", payload)).status, 200);
+        assert.equal((await webhook("coupon-replay", "order.paid", payload)).status, 200);
+        const coupon = await Coupon.findOne({ code: "RACE500" });
+        // A second shopper used the freed slot before the first capture arrived.
+        assert.equal(coupon.redeemedCount, 2);
+        assert.deepEqual(coupon.redemptions.map(row => String(row.orderId)).sort(),
+          [concOrder.orderId, couponFailSession.orderId].sort());
       });
 
       // Seed admin bootstrap creates a super_admin idempotently and allows staff login

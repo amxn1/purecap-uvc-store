@@ -2,13 +2,14 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { ApiError, objectId, send } from "./http.js";
+import { limitIdentity } from "./auth-limits.js";
 import { deliveryReady, sendMail } from "./mail.js";
 import { NewsletterSubscriber, Order, Shipment, User } from "./models/index.js";
 
 const emailField = z.string().trim().toLowerCase().email().max(254);
 const subscribeSchema = z.object({
   email: emailField,
-  consent: z.literal(true).optional(),
+  consent: z.literal(true),
 }).strict();
 const unsubscribeSchema = z.object({
   email: emailField.optional(),
@@ -65,7 +66,7 @@ function signTrackToken(config, orderId, email) {
 
 function verifyTrackToken(config, token) {
   const data = verifyToken(config.challengeSecret, token, "INVALID_TOKEN", "Tracking link is invalid or expired.");
-  if (!objectId.safeParse(data?.id).success || !data?.exp || Date.now() > data.exp) {
+  if (!objectId.safeParse(data?.id).success || !Number.isSafeInteger(data?.exp) || Date.now() >= data.exp) {
     throw new ApiError(401, "INVALID_TOKEN", "Tracking link is invalid or expired.");
   }
   return data;
@@ -74,7 +75,7 @@ function verifyTrackToken(config, token) {
 function verifyUnsubscribeToken(config, token) {
   const data = verifyToken(config.challengeSecret, token, "INVALID_TOKEN", "Unsubscribe link is invalid or expired.");
   const parsedEmail = emailField.safeParse(data?.email);
-  if (data?.purpose !== "newsletter-unsubscribe" || !parsedEmail.success || (data?.exp && Date.now() > data.exp)) {
+  if (data?.purpose !== "newsletter-unsubscribe" || !parsedEmail.success || !Number.isSafeInteger(data.exp) || Date.now() >= data.exp) {
     throw new ApiError(401, "INVALID_TOKEN", "Unsubscribe link is invalid or expired.");
   }
   return parsedEmail.data;
@@ -95,7 +96,10 @@ export function publicExtrasHandlers(config) {
 
     async unsubscribe(req, res) {
       const input = unsubscribeSchema.parse(req.body);
-      const email = input.token ? verifyUnsubscribeToken(config, input.token) : input.email;
+      if (!input.token && (!req.user || input.email !== req.user.email)) {
+        throw new ApiError(401, "AUTH_REQUIRED", "Sign in or use the unsubscribe link in your email.");
+      }
+      const email = input.token ? verifyUnsubscribeToken(config, input.token) : req.user.email;
       assertDbReady();
       await Promise.all([
         NewsletterSubscriber.findOneAndUpdate(
@@ -104,7 +108,7 @@ export function publicExtrasHandlers(config) {
         ),
         User.updateOne(
           { email, accountType: "customer" },
-          { $set: { marketingOptIn: false } }
+          { $set: { marketingOptIn: false, marketingOptInAt: null } }
         ),
       ]);
       return send(res, { subscribed: false, email });
@@ -113,6 +117,7 @@ export function publicExtrasHandlers(config) {
     async requestTracking(req, res) {
       const { reference, email } = trackRequestSchema.parse(req.body);
       assertDbReady();
+      await limitIdentity(config, "tracking-request", reference.toUpperCase(), 10, res);
       const order = await Order.findOne({ reference }).lean();
       if (order && !(config.production && order.isDevelopmentFixture)) {
         let matches = order.guestEmail === email;
@@ -122,7 +127,7 @@ export function publicExtrasHandlers(config) {
         }
         if (matches && deliveryReady(config)) {
           const token = signTrackToken(config, order._id, email);
-          const url = `${config.frontendOrigin}/track/${encodeURIComponent(token)}`;
+          const url = `${config.frontendOrigin}/track#token=${encodeURIComponent(token)}`;
           await sendMail(config, {
             to: email,
             subject: `Track your PureCap order ${order.reference}`,
@@ -135,7 +140,10 @@ export function publicExtrasHandlers(config) {
 
     async trackByToken(req, res) {
       assertDbReady();
-      const { id } = verifyTrackToken(config, req.params.token);
+      const { token } = z.object({ token: z.string().max(1024) }).strict().parse(req.body);
+      const { id } = verifyTrackToken(config, token);
+      await limitIdentity(config, "tracking-read", id, 60, res);
+      res.set("Cache-Control", "no-store");
       const order = await Order.findById(id).lean();
       if (!order || (config.production && order.isDevelopmentFixture)) {
         throw new ApiError(404, "ORDER_NOT_FOUND", "Order not found.");

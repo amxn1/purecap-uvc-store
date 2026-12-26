@@ -1,3 +1,4 @@
+import { siteUrl } from "@/lib/api-base";
 import { headers } from "next/headers";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -49,7 +50,7 @@ export default async function Home() {
     getHomeContent(),
   ]);
 
-  const base = process.env.NEXT_PUBLIC_SITE_URL ?? "https://purecap.cv";
+  const base = siteUrl();
   const itemListJsonLd = {
     "@context": "https://schema.org",
     "@type": "ItemList",
@@ -114,6 +115,8 @@ export default async function Home() {
           })}
         </ul>
 
+      </section>
+      <section className="home-faq small-container page-section">
         <h2>Frequently Asked Questions</h2>
         <dl>
           {homeFaqs.map(([q, a]) => (
@@ -124,6 +127,8 @@ export default async function Home() {
           ))}
         </dl>
 
+      </section>
+      <section className="sr-only">
         <nav aria-label="Primary pages">
           <Link href="/shop">Shop all PureCap bottles</Link>
           <Link href="/how-it-works">How the closed-cap UV-C cycle works</Link>

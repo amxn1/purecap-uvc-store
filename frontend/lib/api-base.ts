@@ -1,14 +1,18 @@
-function withApiSuffix(baseUrl: string) {
-  const clean = baseUrl.replace(/\/$/, "");
-  return clean.endsWith("/api") ? clean : `${clean}/api`;
+export function siteUrl() {
+  return new URL(process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://purecap.cv").origin;
+}
+
+function withApiSuffix(base: string) {
+  const clean = base.trim().replace(/\/+$/, "");
+  return clean.endsWith("/api") ? clean : clean + "/api";
 }
 
 export function apiBaseUrl() {
-  const publicBase = process.env.NEXT_PUBLIC_API_BASE_URL;
-  if (typeof window !== "undefined") return publicBase?.replace(/\/$/, "") || "/api";
-  if (process.env.BACKEND_API_URL) return withApiSuffix(process.env.BACKEND_API_URL);
-  if (publicBase && /^https?:\/\//i.test(publicBase)) return publicBase.replace(/\/$/, "");
-  const internal = process.env.NEXT_PUBLIC_SITE_URL;
-  if (internal) return withApiSuffix(internal);
-  return "http://localhost:5000/api";
+  const publicBase = process.env.NEXT_PUBLIC_API_BASE_URL?.trim() || "/api";
+  if (typeof window !== "undefined") return withApiSuffix(publicBase);
+  const binding = process.env.BACKEND_API_URL?.trim();
+  if (binding) return withApiSuffix(binding);
+  if (/^https?:\/\//i.test(publicBase)) return withApiSuffix(publicBase);
+  const origin = process.env.NEXT_PUBLIC_SITE_URL?.trim() ? siteUrl() : "http://localhost:5000";
+  return withApiSuffix(new URL(publicBase, origin).href);
 }

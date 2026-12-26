@@ -87,3 +87,19 @@ export async function verifyTestCheckout(config, input, res) {
   }
   return send(res, { isolated: true, paymentStatus: "paid", reference: "TEST-" + row.id });
 }
+
+// Signed events in hosted test mode must never affect fulfilment or refunds.
+export async function applyTestEvent(event, payment, session) {
+  if (!["order.paid", "payment.captured"].includes(event)) return;
+  if (typeof payment?.order_id !== "string" || typeof payment.id !== "string" || !payment.id) {
+    throw new ApiError(422, "PAYMENT_MISMATCH", "Missing test payment identifiers.");
+  }
+  const row = await TestCheckout.findOne({ providerOrderId: payment.order_id, expiresAt: { $gt: new Date() } }).session(session);
+  if (!row) return;
+  if (payment.status !== "captured" || payment.captured === false || payment.amount !== row.amount ||
+      payment.currency !== "INR" || (row.paymentId && row.paymentId !== payment.id)) {
+    throw new ApiError(422, "PAYMENT_MISMATCH", "Test payment details do not match.");
+  }
+  row.paymentId = payment.id;
+  await row.save({ session });
+}

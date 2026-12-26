@@ -259,6 +259,13 @@ test("dashboard browser checks on a disposable store", { timeout: 360000 }, asyn
       const dialog = page.getByRole("dialog");
       assert.match(await dialog.getByRole("tab", { selected: true }).innerText(), ios ? /iPhone/i : /Android/i);
       assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+      const selected = dialog.getByRole("tab", { selected: true });
+      const first = await selected.getAttribute("id");
+      await selected.press("ArrowRight");
+      assert.notEqual(await selected.getAttribute("id"), first);
+      assert.equal(await dialog.getByRole("tabpanel").getAttribute("aria-labelledby"), await selected.getAttribute("id"));
+      await selected.press("ArrowLeft");
+      assert.equal(await selected.getAttribute("id"), first);
       if (ios) {
         await dialog.getByText("Add to Home Screen", { exact: true }).waitFor();
         await dialog.getByRole("button", { name: "Copy URL to open in Safari" }).click();
@@ -313,6 +320,13 @@ test("dashboard browser checks on a disposable store", { timeout: 360000 }, asyn
     assert.ok(!initial.some(url => /(?:blueberry|lemon|strawberry)-mobile\.webp/.test(url)));
     await page.getByRole("button", { name: "Close Cap", exact: true }).click();
     await page.getByRole("button", { name: "Open Cap", exact: true }).waitFor();
+    const bottle = page.getByRole("button", { name: "Bottle cap", exact: true });
+    await bottle.press("Enter");
+    await page.getByRole("button", { name: "Close Cap", exact: true }).waitFor();
+    assert.equal(await bottle.getAttribute("aria-pressed"), "true");
+    await bottle.press("Space");
+    await page.getByRole("button", { name: "Open Cap", exact: true }).waitFor();
+    assert.equal(await bottle.getAttribute("aria-pressed"), "false");
     for (const fruit of ["blueberry", "lemon", "strawberry", "avocado"]) {
       await page.getByRole("button", { name: "Next model", exact: true }).click();
       await page.locator(`.pc-orchard[data-fruit="${fruit}"][data-active=true]`).waitFor();

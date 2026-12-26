@@ -51,10 +51,12 @@ const feedbackSchema = new mongoose.Schema({
 });
 const Feedback = mongoose.model("StoreFeedback", feedbackSchema);
 export async function submitFeedback(req, res) {
+  if (mongoose.connection.readyState !== 1) throw new ApiError(503, "UNAVAILABLE", "Database is unavailable.");
   await Feedback.create(feedbackInput.parse(req.body));
   return send(res, { received: true }, { status: 201 });
 }
 export async function listFeedback(req, res) {
+  if (mongoose.connection.readyState !== 1) throw new ApiError(503, "UNAVAILABLE", "Database is unavailable.");
   const items = await Feedback.find().sort({ createdAt: -1 }).limit(50).select("rating comment createdAt").lean();
   return send(res, items);
 }

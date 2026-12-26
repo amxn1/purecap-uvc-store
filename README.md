@@ -1,6 +1,6 @@
 # UV-C Bottle Store
 
-An India-first commerce application for an insulated stainless-steel bottle with a closed-cap UV-C cycle. `Purecap` is the demo storefront name. The [storefront PRD](storefront-prd.md) covers competitor evidence, customer and staff flows, model definitions, the REST contract and acceptance criteria. See the [hardware PRD](product-requirements.md) for product verification.
+An India-first commerce application for an insulated stainless-steel bottle with a closed-cap UV-C cycle. `Purecap` is the demo storefront name. The [storefront PRD](docs/storefront-prd.md) covers competitor evidence, customer and staff flows, model definitions, the REST contract and acceptance criteria. See the [hardware PRD](docs/product-requirements.md) for product verification.
 
 ## Project layout
 
@@ -11,7 +11,7 @@ An India-first commerce application for an insulated stainless-steel bottle with
 
 ## Start locally
 
-Use Node.js 22.18 or newer and npm. The demo storefront and API health check can run without an Atlas account. For persisted data and authentication, configure MongoDB in the backend and follow the database setup below.
+Use Node.js 24.19.0 (pinned in `.node-version`) and npm. The demo storefront and API health check can run without an Atlas account. For persisted data and authentication, configure MongoDB in the backend and follow the database setup below.
 
 From the repository root, start the API in the first terminal.
 
@@ -53,15 +53,15 @@ The storefront supports catalog filters, customer and guest carts, address manag
 - **Delivery.** Set `SERVICEABLE_PIN_PREFIXES=560` and `SHIPPING_FEE_PAISE=6000` to try a ₹60 quote for PIN `560001`. No prefix means no delivery area. The demo catalog supports `DEMO10` for a 10% discount and cannot take payments.
 - **Email.** Set `AUTH_DELIVERY=resend`, `EMAIL_FROM` and `EMAIL_SERVICE_API_KEY` for real delivery. Use console delivery only with local test accounts. Staff can send product updates and trigger abandoned cart reminders.
 - **Media.** Local concept images are included. For signed image uploads, configure `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET` on the API.
-- **Catalog.** The public HTML and Markdown views share the API base configuration. Product claims and sample prices require review before publication. The [hardware targets](product-requirements.md) still require finished-product testing. Existing database descriptions are preserved by seeding. Review older seeded items, particularly the Pro and Mini, in the staff console.
+- **Catalog.** The public HTML and Markdown views share the API base configuration. Product claims and sample prices require review before publication. The [hardware targets](docs/product-requirements.md) still require finished-product testing. Existing database descriptions are preserved by seeding. Review older seeded items, particularly the Pro and Mini, in the staff console.
 
 ### Payment controls
 
-Run `npm --prefix backend run check:payments` to check configuration locally. It returns a nonzero exit code if new sessions are disabled. It never prints credential values or sends provider requests. The check cannot verify key validity, database connectivity, webhook delivery or capture settings.
+Run `npm --prefix backend run check:payments` for an offline configuration check. Add `-- --verify` to verify the configured test credentials with a read-only Razorpay order lookup using a random receipt. Neither command prints keys or creates an order. The credential check can run with checkout disabled. A failed check exits nonzero. A 401 means Razorpay rejected the credentials. Check the active test key ID and matching secret in the server environment before retrying. This check does not test database connectivity, webhook delivery or payment capture.
 
 **Hosted checkout is test-only.** The browser and server reject new checkout sessions with live keys. Use separate values for the test API secret and three application secrets, a test key ID, a MongoDB URI, a delivery prefix and HTTPS storefront origins. At [purecap.cv](https://purecap.cv), add a bottle, enter PIN `560001` and choose **Test payment**. Use Razorpay’s mock bank. Never enter real banking details.
 
-Hosted test sessions use synthetic contact details. They expire after 30 minutes and do not create sales, redeem coupons, send order emails, allocate inventory or enter shipping. The server verifies the signed checkout response and looks up the payment with Razorpay. It reports success only for a matching captured payment. If the window closes before verification, no purchase is recorded. These isolated sessions do not require a webhook.
+Hosted test sessions use synthetic contact details. They expire after 30 minutes and do not create sales, redeem coupons, send order emails, allocate inventory or enter shipping. The server verifies the signed checkout response and looks up the payment with Razorpay. It reports success only for a matching captured payment. If the window closes before verification, no purchase is recorded. These isolated sessions do not require a webhook. If configured, signed captures confirm the matching unexpired test session only.
 
 The separate local order and fulfillment flow requires a distinct webhook secret. The backend still accepts signed events for existing orders when new sales are disabled. It verifies the [original webhook body](https://razorpay.com/docs/webhooks/validate-test/) and stores a digest instead of the full event. Staff retries reuse the [provider refund key](https://razorpay.com/docs/api/refunds/normal-refunds-idempotent/).
 
@@ -73,7 +73,7 @@ See the [security review](SECURITY-REVIEW.md) for coverage, tests and outstandin
 
 From the repository root, run `npm --prefix backend run dev:payments`. Wait for the test API to report ready. In another terminal, run `npm --prefix frontend run dev -- -H 127.0.0.1` and open [the local store](http://localhost:3000). The backend command starts the authenticated, single-member MongoDB replica on loopback and the API on port 5000. It uses the development dependencies. The first start may download the MongoDB binary.
 
-Use guest checkout with synthetic contact details, delivery PIN `560001` and a test bottle. Check for **Razorpay test mode** before proceeding. Select Netbanking and use the [Razorpay mock bank](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps/) to simulate success or failure. No real bank or card details are needed. The test runner disables admin bootstrap and outgoing email. Its test colours, stock and orders stay in `.purecap-test/` between runs. Keep that directory and both environment files private and out of deployments.
+Use guest checkout with synthetic contact details, delivery PIN `560001` and a test bottle. Check for **Razorpay test mode** before proceeding. Select Netbanking and use the [Razorpay mock bank](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps/) to simulate success or failure. No real bank or card details are needed. The test runner disables admin bootstrap and outgoing email. For a local sign-in demo, run `npm --prefix backend run dev:payments -- --demo-login`. This prints one-time codes in the local terminal. Keep the terminal private. Its test colours, stock and orders stay in `.purecap-test/` between runs. Keep that directory and both environment files private and out of deployments.
 
 The local setup uses `RAZORPAY_TEST_ONLY=true`, which rejects live credentials, and `NEXT_PUBLIC_DEMO_CATALOG=false` in the frontend. For a new local workspace use a dedicated `MONGODB_URI` of the form `mongodb://purecap:<64-random-lowercase-hex-characters>@127.0.0.1:27189/purecap_razorpay_test?replicaSet=purecapTest`. Set `SERVICEABLE_PIN_PREFIXES=560` for simulated delivery. Keep the generated database password and independent secrets stable across restarts. The test launcher seeds the four models and extra test finishes. The checkout callback verifies the signed result and checks capture directly with Razorpay. External webhook delivery requires a separate reachable HTTPS endpoint and the matching secret in the test dashboard.
 
@@ -82,16 +82,17 @@ The local setup uses `RAZORPAY_TEST_ONLY=true`, which rejects live credentials, 
 1. Use a dedicated replica set, a serviceable delivery PIN and a database product with sellable inventory. Set `NEXT_PUBLIC_DEMO_CATALOG=false`. Configure `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and a separate `RAZORPAY_WEBHOOK_SECRET` on the backend. Leave the keys empty to disable payments.
 2. Configure automatic capture and point the [Razorpay webhook](https://razorpay.com/docs/webhooks/) to `/api/webhooks/payments/razorpay` on the reachable API. Subscribe to `payment.captured`, `order.paid`, `payment.failed`, `refund.processed` and `refund.failed`. Use the matching webhook secret.
 3. Checkout verifies the payable total and reserves stock. An authorization returns HTTP 202 while capture is pending. Only captured orders with a remaining balance and no pending refund may advance to processing or shipment. The explicitly marked development fixture is exempt outside production.
-4. `RESERVATION_TTL_MINUTES` defaults to 15. Catalog availability reads and checkout release expired holds, and the persistent Node server also checks every minute. A late capture attempts to allocate stock again. Staff should review or refund orders on hold.
-5. A full refund before shipment cancels fulfillment and releases reserved stock. Refunds after dispatch leave physical stock unchanged. If the provider response is lost, check the payment and retry the same request with the original idempotency key. A pending refund blocks further refunds and dispatch until reconciled.
+4. `RESERVATION_TTL_MINUTES` defaults to 15. Catalog availability reads and checkout release expired holds, and the persistent Node server also checks every minute. A failed attempt leaves stock and coupon reservations in place until expiry so the customer can retry. A late capture attempts to allocate stock again and records the paid discount once, even if a different order has since taken the last coupon slot. Staff should review or refund orders on hold.
+5. A full refund before shipment cancels fulfillment and releases reserved stock. Refunds after dispatch leave physical stock unchanged. If the provider response is lost, check the payment and retry the same request with the original idempotency key. A pending refund blocks further refunds and dispatch until reconciled. Staff with `refunds:write` can check its status with `POST /api/admin/refunds/:id/reconcile`. Supply an empty JSON object for a known provider ID. For a lost provider response, supply `{"providerRefundId":"rfnd_…"}`. The refund must then carry the matching local ID in its Razorpay notes. Reconciliation reads the provider record without initiating another refund.
 
 ## Checks
 
-Run from the repository root after installing both packages.
+Run from the repository root after installing both packages. GitHub Actions runs the backend and frontend tests, lint, typecheck, build, smoke tests and both npm audits on each push and pull request. Run the dashboard browser checks locally. Use `npm --prefix frontend run format` to apply Prettier.
 
 ```powershell
 npm --prefix backend test
 npm --prefix frontend test
+npm --prefix frontend run lint
 npm --prefix frontend run typecheck
 npm --prefix frontend run test:smoke
 npm --prefix frontend run test:dashboards
@@ -147,8 +148,7 @@ After restore, keep checkout, mail and background jobs offline while comparing t
 
 Super admins can check payment, delivery and email settings in **Admin → Overview → Store configuration**. The indicators check configuration only. A missing webhook secret disables webhook processing. Enabling real sales requires a separate release and an end-to-end review of checkout, webhooks, capture, notifications and fulfillment.
 
-- For split hosting, use `frontend/` on Vercel and `backend/` on Render. Set `NEXT_PUBLIC_API_BASE_URL` to the API URL including `/api`, `NEXT_PUBLIC_SITE_URL` to the storefront origin and `FRONTEND_ORIGIN` to the allowed storefront origin. Use same-site domains or a same-origin proxy for cookies.
-- The root `vercel.json` also describes a combined deployment. Leave the public API URL unset for same-origin `/api` requests. The server prefers `BACKEND_API_URL` when supplied. Set `NEXT_PUBLIC_DEMO_CATALOG=false` for production.
+- Use Vercel Services for both applications. The root `vercel.json` also describes a combined deployment. Leave the public API URL unset for same-origin `/api` requests. The server prefers `BACKEND_API_URL` when supplied. Set `NEXT_PUBLIC_DEMO_CATALOG=false` for production.
 - `/api/health` provides process liveness. `/api/health/ready` returns HTTP 503 without a working database unless the development demo is active.
 - Before accepting real orders, reconcile historical captures, outstanding refunds and stale reservations against provider records. Previously stored events and orders are not rewritten. Verify test-mode transactions, mail, cookie refresh, delivery settings, approved product copy and inventory on the deployed stack.
 
@@ -158,6 +158,5 @@ The built-in ImageGen tool created [the concept image](frontend/public/images/pu
 
 > Product mockup for a storefront hero. Photorealistic studio product photograph of a single original 500 mL vacuum-insulated matte dark forest green stainless-steel water bottle, closed matching screw cap with a small flush button and a subtle indicator, against warm neutral stone with diffused daylight. Frame the full bottle slightly right of center in a 4:3 landscape composition with ample padding. No text, branding, watermarks, or visible UV beam.
 
-The built-in ImageGen tool used the hero image as a reference for the [cap close-up](frontend/public/images/purecap-cap.webp).
 
 > Create a photorealistic 4:3 landscape macro product photograph for the PureCap storefront. The reference shows the exact bottle model to preserve. Frame only the top half of the same forest-green stainless steel bottle from a slightly elevated three-quarter angle, with the rounded shoulder, fully seated cylindrical screw cap, circular flush button and tiny white indicator in sharp focus. Use the same warm limestone backdrop, tactile matte finish, and soft side daylight. The bottle should be centered with comfortable margins. No logos, text, people, exposed UV light, or new cap components.

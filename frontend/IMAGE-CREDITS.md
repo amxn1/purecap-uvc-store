@@ -21,3 +21,11 @@ Make a single isolated front elevation studio product photo, transparent PNG, po
 ## [mobile](public/images/avocado-mobile.webp)
 
 Produce ONE TALL NARROW phone wallpaper PORTRAIT 9:19 premium studio photograph to use as a full bleed web background, closely matching the indicated panel of the reference. Reference is for composition, colors, bottle design, lighting and art direction ONLY. NO text, no lettering, NO logo, NO UI, no borders, no cards, no collage or panels. Fill the entire frame with a soft muted mid sage-grey green (#9ba998) seamless studio backdrop and floor. Soft warm directional afternoon sun from upper left, pleasing dark soft contact shadows, luxury clean minimalist product photography, realistic avocado texture, natural dark glossy fresh leaves. Use just the top left reference panel for the art direction. Make this full-bleed photo for PHONE. Smooth empty sage negative space in entire middle. No bottle. A floating small avocado half on the far upper left edge 22% down from top; one on the right edge 27% down; a few small glossy green drifting leaves. Large defocused partial avocado half cropped by bottom left corner, and one sharp small half with pit on far right edge 76% from top. The objects are at edges, leaving the central 60% width completely empty for website design overlay later. Nothing in center. No typography!
+
+## Fruit studio variations
+
+PureCap studio artwork for each bottle finish, adapted to the avocado series layout. The orchard frames surround the interactive bottle. The mobile crops, pedestal scenes and care images appear in the storefront.
+
+- Blue — [orchard](public/images/blueberry-orchard.webp), [mobile](public/images/blueberry-mobile.webp), [pedestal](public/images/blueberry-pedestal.webp), [care](public/images/blueberry-care.webp)
+- Yellow — [orchard](public/images/lemon-orchard.webp), [mobile](public/images/lemon-mobile.webp), [pedestal](public/images/lemon-pedestal.webp), [care](public/images/lemon-care.webp)
+- Rose — [orchard](public/images/strawberry-orchard.webp), [mobile](public/images/strawberry-mobile.webp), [pedestal](public/images/strawberry-pedestal.webp), [care](public/images/strawberry-care.webp)

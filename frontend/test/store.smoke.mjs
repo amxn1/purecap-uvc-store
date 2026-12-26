@@ -85,6 +85,8 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
       assert.match(text, /aria-label="Bottle models"/);
       assert.doesNotMatch(text, /<img [^>]*class="pc-photo"/);
       assert.match(text, /Close Cap/);
+      assert.match(text, /<section class="home-faq [^"]*"><h2>Frequently Asked Questions/);
+      assert.match(text, /role="button" tabindex="0" aria-label="Bottle cap" aria-pressed=/i);
       assert.match(text, /href="\/products\/purecap-one"/);
       assert.match(text, /aria-label="Bottle colors"/);
       const assets = ["avocado-bottle"];
@@ -109,6 +111,20 @@ test("built storefront and Markdown routes use the isolated demo API", { timeout
       assert.match(text, /aria-label="Forest"/);
       // The isolated catalog only offers one finish and capacity.
       assert.doesNotMatch(text, /aria-label="(Rose|Yellow|Slate|750 mL|350 mL)"/);
+    }
+  }
+  const metrics = await fetch(site + "/metrics.js");
+  assert.equal(metrics.status, 200);
+  assert.doesNotMatch(metrics.headers.get("content-security-policy") ?? "", /nonce-/);
+  for (const [path, copy] of [
+    ["/privacy", /kept for up to 180 days/],
+    ["/shipping-returns", /Test orders incur no charges and do not ship/],
+  ]) {
+    for (const Accept of ["text/html", "text/markdown"]) {
+      const response = await fetch(site + path, { headers: { Accept } });
+      assert.equal(response.status, 200);
+      assert.ok(response.headers.get("content-type").startsWith(Accept));
+      assert.match(await response.text(), copy);
     }
   }
   const headers = { Accept: "text/markdown" };

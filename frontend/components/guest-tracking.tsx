@@ -1,13 +1,28 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { errorMessage, post } from "@/lib/api";
-import { useResource } from "@/lib/resource";
 import { OrderSummary, type Order } from "./order-details";
 
-export function GuestTracking({ token }: { token?: string }) {
-  const result = useResource<Order>(token ? `/orders/track/${encodeURIComponent(token)}` : null);
+export function GuestTracking({ token: legacy }: { token?: string }) {
+  const [token, setToken] = useState(legacy || "");
+  const [result, setResult] = useState<{ loading: boolean; error?: string; data?: Order }>({ loading: true });
+  useEffect(() => {
+    const value = new URLSearchParams(location.hash.slice(1)).get("token") || legacy;
+    if (value) {
+      setToken(value);
+      history.replaceState(history.state, "", "/track");
+    }
+  }, [legacy]);
+  useEffect(() => {
+    if (!token) return;
+    const controller = new AbortController();
+    post<Order>("/orders/track", { token }, undefined, controller.signal)
+      .then(({ data }) => { if (!controller.signal.aborted) setResult({ loading: false, data }); })
+      .catch(error => { if (!controller.signal.aborted) setResult({ loading: false, error: errorMessage(error) }); });
+    return () => controller.abort();
+  }, [token]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
 

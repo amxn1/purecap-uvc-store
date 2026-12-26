@@ -28,7 +28,7 @@ export function PureCapProductHero({ product }: { product: Product }) {
   const photos = [
     ...studioPhotos,
     ...(variant?.gallery ?? []),
-    ...product.gallery.filter(image => image.url !== "/images/purecap-hero.webp" && image.url !== "/images/purecap-cap.webp"),
+    ...product.gallery.filter(image => image.url !== "/images/purecap-hero.webp"),
   ].filter((image, i, all) => all.findIndex(other => other.url === image.url) === i);
   const photo = photos[view];
   const modelView = view === -1 || !photo;

@@ -3,11 +3,10 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import { Router } from "express";
-import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { authConfigured } from "./config.js";
-import { limitIdentity } from "./auth-limits.js";
-import { ApiError, objectId, rateLimitHandler, send } from "./http.js";
+import { limitIdentity, limitLogin, sharedLimit } from "./auth-limits.js";
+import { ApiError, objectId, send } from "./http.js";
 import { assertDeliveryReady, sendMail } from "./mail.js";
 import { AuthChallenge, NewsletterSubscriber, RefreshSession, User } from "./models/index.js";
 
@@ -34,10 +33,7 @@ const profileSchema = z.object({
   marketingOptIn: z.boolean().optional(),
 }).strict();
 
-export function authLimiter() {
-  return rateLimit({ windowMs: 15 * 60 * 1000, limit: 35, standardHeaders: "draft-7",
-    legacyHeaders: false, handler: rateLimitHandler });
-}
+
 
 /**
  * Idempotently ensure a bootstrap super_admin exists when SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD are set.
@@ -232,7 +228,7 @@ export function permit(permission) {
 
 function refreshHandlers(router, config, audience) {
   const cookie = refreshCookie(config, audience);
-  router.post("/refresh", requireOrigin(config), authLimiter(), async (req, res) => {
+  router.post("/refresh", requireOrigin(config), sharedLimit(config, audience + "-refresh", 35), async (req, res) => {
     assertAuthReady(config);
     const suppliedToken = req.cookies[cookie.name];
     const payload = readToken(suppliedToken, config, audience, "refresh");
@@ -285,10 +281,14 @@ async function consume(config, id, secret, purposes) {
   const digest = challengeHash(config, id, secret);
   const active = { _id: id, purpose: { $in: purposes }, attempts: { $lt: maximumAttempts },
     consumedAt: null, expiresAt: { $gt: new Date() } };
-  const challenge = await AuthChallenge.findOneAndUpdate({ ...active, userId: { $ne: null }, secretHash: digest },
-    { $set: { consumedAt: new Date() } }, { returnDocument: "after" });
-  if (challenge) return challenge;
-  await AuthChallenge.updateOne({ ...active, secretHash: { $ne: digest } }, { $inc: { attempts: 1 } });
+  const counted = await AuthChallenge.findOneAndUpdate(active,
+    { $inc: { attempts: 1 } }, { returnDocument: "after" });
+  if (counted?.userId) {
+    const challenge = await AuthChallenge.findOneAndUpdate({
+      _id: counted._id, consumedAt: null, expiresAt: { $gt: new Date() }, secretHash: digest,
+    }, { $set: { consumedAt: new Date() } }, { returnDocument: "after" });
+    if (challenge) return challenge;
+  }
   throw new ApiError(401, "INVALID_CHALLENGE", purposes.includes("reset-password")
     ? "This password reset link is invalid or expired. Request a new link."
     : "The verification code is invalid or expired.");
@@ -304,7 +304,7 @@ async function authenticatePassword(input, audience) {
 export function customerAuth(config) {
   const router = Router();
   router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
-  const limit = authLimiter();
+  const limit = sharedLimit(config, "customer-auth", 35);
   router.post("/signup", limit, async (req, res) => {
     const input = signup.parse(req.body);
     assertAuthReady(config);
@@ -341,7 +341,7 @@ export function customerAuth(config) {
     const input = credentials.parse(req.body);
     assertAuthReady(config);
     assertDeliveryReady(config);
-    await limitIdentity(config, "customer-login", input.email, 10, res);
+    await limitLogin(config, "customer-login", req, res, input.email);
     const user = await authenticatePassword(input, "customer");
     const challenge = makeChallenge(config, user, "login");
     await deliver(config, challenge, user.email);
@@ -376,10 +376,10 @@ export function customerAuth(config) {
     assertAuthReady(config);
     assertDeliveryReady(config);
     const now = new Date();
-    const original = await AuthChallenge.findOneAndUpdate({
+    const original = await AuthChallenge.findOne({
       _id: challengeId, purpose: { $in: ["signup", "login"] }, consumedAt: null,
       expiresAt: { $gt: now }, createdAt: { $lte: new Date(now.getTime() - 30_000) }
-    }, { $set: { consumedAt: now } });
+    });
     if (!original) {
       throw new ApiError(409, "CHALLENGE_NOT_AVAILABLE", "Wait 30 seconds before requesting a new code. Restart sign-in if the code expired.");
     }
@@ -387,6 +387,9 @@ export function customerAuth(config) {
       ? await User.findOne({ _id: original.userId, accountType: "customer", blockedAt: null })
       : null;
     if (user) await limitIdentity(config, "resend", user.email, 5, res);
+    const consumed = await AuthChallenge.updateOne({ _id: original._id, consumedAt: null, expiresAt: { $gt: new Date() } },
+      { $set: { consumedAt: new Date() } });
+    if (!consumed.modifiedCount) throw new ApiError(409, "CHALLENGE_NOT_AVAILABLE", "Request a new login code.");
     const challenge = makeChallenge(config, user, original.purpose);
     await deliver(config, challenge, user?.email);
     return send(res, challenge.response, { status: 202 });
@@ -424,10 +427,10 @@ export function customerAuth(config) {
 export function staffAuth(config) {
   const router = Router();
   router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
-  router.post("/login", requireOrigin(config), authLimiter(), async (req, res) => {
+  router.post("/login", requireOrigin(config), sharedLimit(config, "staff-auth", 35), async (req, res) => {
     const input = credentials.parse(req.body);
     assertAuthReady(config);
-    await limitIdentity(config, "staff-login", input.email, 10, res);
+    await limitLogin(config, "staff-login", req, res, input.email);
     const candidate = await authenticatePassword(input, "staff");
     const user = await activeUser(candidate._id, "staff");
     return startSession(config, res, user, "staff");

@@ -2,10 +2,10 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { cancelUnpaid, releaseExpiredReservations, reserveStock } from "./reservations.js";
-import { requestRefund, settleRefund } from "./refunds.js";
+import { reconcileRefund, requestRefund, settleRefund } from "./refunds.js";
 import { requireRole } from "./auth.js";
 import { gatewayConfigured, isolatedTestCheckout, paymentsEnabled, webhookConfigured } from "./config.js";
-import { openTestCheckout, verifyTestCheckout } from "./sandbox-checkout.js";
+import { applyTestEvent, openTestCheckout, verifyTestCheckout } from "./sandbox-checkout.js";
 import { ApiError, objectId, send } from "./http.js";
 import {
   Cart,
@@ -120,6 +120,13 @@ async function reconcileCapture(payment, session, expectedOrderId) {
   const reservation = await Reservation.findOne({ orderId: order._id }).session(session);
   const now = new Date();
   if (reservation && ["expired", "released"].includes(reservation.status)) {
+    // A late capture already includes the discount. Record it once, even if
+    // another shopper used the last slot after the reservation expired.
+    if (order.couponCode) {
+      await Coupon.updateOne({ code: order.couponCode, "redemptions.orderId": { $ne: order._id } },
+        { $inc: { redeemedCount: 1 }, $push: { redemptions: { orderId: order._id, userId: order.userId } } },
+        { session });
+    }
     const lines = await reserveStock(order._id, order.items, session);
     order.allocations = lines || [];
     if (lines) {
@@ -173,7 +180,8 @@ async function applyEvent(eventType, payment, refund, session) {
   if (!attempt) throw new ApiError(503, "ORDER_UNAVAILABLE", "Payment record is not available yet.");
   if (["captured", "refunded"].includes(attempt.status)) return;
   if (attempt.providerPaymentId && attempt.providerPaymentId !== payment.id) return;
-  await cancelUnpaid(attempt.orderId, "PAYMENT_FAILED", "Payment failed", session);
+  // A failure applies to a single attempt. Checkout can still be retried.
+  await cancelUnpaid(attempt.orderId, "RESERVATION_EXPIRED", "Payment window expired", session, new Date());
 }
 
 export function paymentHandlers(config) {
@@ -394,21 +402,20 @@ export function paymentHandlers(config) {
             rzpOrder.receipt !== createdOrder.reference || rzpOrder.status !== "created") {
           throw new ApiError(502, "INVALID_PROVIDER_ORDER", "Could not confirm the payment order.");
         }
+        await PaymentAttempt.create({
+          orderId: createdOrder._id,
+          provider: "razorpay",
+          providerOrderId: rzpOrder.id,
+          amountPaise: createdOrder.totalPaise,
+          currency: createdOrder.currency,
+          status: "created",
+          idempotencyKey: input.idempotencyKey,
+        });
       } catch (error) {
         await mongoose.connection.transaction((session) =>
           cancelUnpaid(createdOrder._id, "ORDER_CREATION_FAILED", "Payment gateway order creation failed", session));
         throw error;
       }
-
-      await PaymentAttempt.create({
-        orderId: createdOrder._id,
-        provider: "razorpay",
-        providerOrderId: rzpOrder.id,
-        amountPaise: createdOrder.totalPaise,
-        currency: createdOrder.currency,
-        status: "created",
-        idempotencyKey: input.idempotencyKey,
-      });
 
       return send(res, {
         orderId: String(createdOrder._id),
@@ -500,6 +507,7 @@ export function paymentHandlers(config) {
             payloadHash: createHash("sha256").update(rawBody).digest("hex"),
             status: "processed",
           }], { session });
+          if (isolatedTestCheckout(config)) return applyTestEvent(eventType, paymentEntity, session);
           return applyEvent(eventType, paymentEntity, refundEntity, session);
         });
       } catch (error) {
@@ -514,6 +522,11 @@ export function paymentHandlers(config) {
       }
       await sendConfirmation(config, result);
       return send(res, { ok: true, duplicate: false });
+    },
+
+    async reconcileRefund(req, res) {
+      assertPaymentsReady(config);
+      return reconcileRefund(config, req, res);
     },
 
     async refundOrder(req, res) {

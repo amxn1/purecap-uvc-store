@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { z } from "zod";
 import { ApiError, objectId, send } from "./http.js";
 import { Inventory, Variant } from "./models/index.js";
@@ -7,6 +8,7 @@ const stockReport = z.object({ quantity: z.number().int().min(0).max(100_000) })
 const pageSize = 30;
 
 export async function vendorInventory(req, res) {
+  if (mongoose.connection.readyState !== 1) throw new ApiError(503, "UNAVAILABLE", "Database is unavailable.");
   const { after } = pagination.parse(req.query);
   const filter = { vendorId: req.user._id };
   if (after) filter._id = { $gt: after };
@@ -26,6 +28,7 @@ export async function vendorInventory(req, res) {
 }
 
 export async function reportVendorStock(req, res) {
+  if (mongoose.connection.readyState !== 1) throw new ApiError(503, "UNAVAILABLE", "Database is unavailable.");
   const { quantity } = stockReport.parse(req.body);
   const report = { quantity, at: new Date() };
   const lot = await Inventory.findOneAndUpdate(

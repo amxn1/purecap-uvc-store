@@ -1,3 +1,4 @@
+import { siteUrl } from "@/lib/api-base";
 import { headers } from "next/headers";
 import type { Metadata, Viewport } from "next";
 import { Shell } from "@/components/shell";
@@ -13,7 +14,7 @@ import "./bottle-hero.css";
 import "./purchase.css";
 import "./insights.css";
 
-const site = process.env.NEXT_PUBLIC_SITE_URL ?? "https://purecap.cv";
+const site = siteUrl();
 
 export const viewport: Viewport = {
   themeColor: "#1f3c2f",

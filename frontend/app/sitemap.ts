@@ -1,3 +1,4 @@
+import { siteUrl } from "@/lib/api-base";
 import type { MetadataRoute } from "next";
 import { listProducts } from "@/lib/catalog";
 
@@ -14,8 +15,13 @@ const staticRoutes = [
 ];
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const base = new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://purecap.cv").origin;
-  const { data } = await listProducts();
+  const base = siteUrl();
+  const data = [];
+  for (let page = 1; ; page++) {
+    const result = await listProducts("page=" + page);
+    data.push(...result.data);
+    if (!result.meta || !result.data.length || page * result.meta.limit >= result.meta.total) break;
+  }
   // No authoritative edit dates are available. A crawl is not a content change.
   const productRoutes = data
     .filter((item) => !item.isDemo)
