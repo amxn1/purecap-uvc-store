@@ -70,7 +70,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     name: "PureCap",
     url: site,
     logo: new URL("/icons/icon-512.png", site).href,
-    email: "support@purecap.store",
+    email: "support@purecap.cv",
     description: "India-first D2C hydration brand building vacuum-insulated stainless-steel bottles with a closed-cap UV-C cycle and replaceable spares.",
     knowsAbout: [
       "UV-C insulated water bottle",
@@ -80,7 +80,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     contactPoint: {
       "@type": "ContactPoint",
       contactType: "customer support",
-      email: "support@purecap.store",
+      email: "support@purecap.cv",
       areaServed: "IN",
       availableLanguage: ["en", "hi"],
     },

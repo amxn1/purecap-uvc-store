@@ -36,11 +36,11 @@ PureCap is an India-first hydration brand based in Bengaluru pairing vacuum-insu
 
 - **Closed-cap design** — Manual operation with the cap fully closed. Safety testing is pending.
 - **Built to wash and repair:** Hand-removable silicone gasket and modular replacement caps.
-- **Support:** support@purecap.store · ${SITE}/contact
+- **Support:** support@purecap.cv · ${SITE}/contact
 `,
   "/contact": `# Contact PureCap
 
-- **Support Email:** support@purecap.store
+- **Support Email:** support@purecap.cv
 - **Hours:** Monday–Saturday, 10:00 AM – 6:30 PM IST (Bengaluru, Karnataka, India)
 - **Order Tracking:** ${SITE}/track
 - **Help & FAQ:** ${SITE}/help
@@ -72,7 +72,7 @@ Enter a six-digit Indian PIN code to preview delivery availability and pricing. 
 
 ## Returns and support
 
-Test orders require no return or refund. For questions about bottles, replacement seals or warranty coverage, email support@purecap.store.
+Test orders require no return or refund. For questions about bottles, replacement seals or warranty coverage, email support@purecap.cv.
 `,
   "/privacy": `# Privacy Policy
 

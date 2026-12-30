@@ -37,7 +37,7 @@ const articles: Record<string, Article> = {
     sections: [
       [
         "Customer support & warranty help",
-        "For help with an order, Razorpay payment inquiry, PIN-code delivery estimate, or replacement cap and gasket compatibility, email support@purecap.store with your order reference (for example, PC-261206-XXXXXX). Our support desk operates Monday through Saturday, 10:00 AM to 6:30 PM IST from Bengaluru, Karnataka, India.",
+        "For help with an order, Razorpay payment inquiry, PIN-code delivery estimate, or replacement cap and gasket compatibility, email support@purecap.cv with your order reference (for example, PC-261206-XXXXXX). Our support desk operates Monday through Saturday, 10:00 AM to 6:30 PM IST from Bengaluru, Karnataka, India.",
       ],
       [
         "Instant self-service order tracking",
@@ -45,7 +45,7 @@ const articles: Record<string, Article> = {
       ],
       [
         "Studio & business inquiries",
-        "PureCap Studio develops direct-to-consumer insulated hydration hardware for daily commuters, teams, and corporate gifting across India. Reach out to support@purecap.store for bulk workspace hydration orders, media kits, or hardware safety documentation.",
+        "PureCap Studio develops direct-to-consumer insulated hydration hardware for daily commuters, teams, and corporate gifting across India. Reach out to support@purecap.cv for bulk workspace hydration orders, media kits, or hardware safety documentation.",
       ],
     ],
   },
@@ -82,7 +82,7 @@ const articles: Record<string, Article> = {
     description: "PIN-code delivery verification, India shipping rates, and return support for PureCap orders.",
     sections: [
       ["Test checkout", "Enter a six-digit Indian PIN code to preview delivery availability and pricing. Razorpay runs in test mode. Test orders incur no charges and do not ship."],
-      ["Returns and support", "Test orders require no return or refund. For questions about bottles, replacement seals or warranty coverage, email support@purecap.store."],
+      ["Returns and support", "Test orders require no return or refund. For questions about bottles, replacement seals or warranty coverage, email support@purecap.cv."],
     ],
   },
   privacy: {
@@ -136,6 +136,7 @@ export default async function InfoPage({ params }: { params: Promise<{ info: str
   const article = articles[info];
   if (!article) notFound();
 
+  const supportEmail = "support@purecap.cv";
   const base = siteUrl();
   const breadcrumbJsonLd = {
     "@context": "https://schema.org",
@@ -175,7 +176,11 @@ export default async function InfoPage({ params }: { params: Promise<{ info: str
     <script nonce={nonce} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd).replace(/</g, "\\u003c") }} />
     {extraJsonLd && <script nonce={nonce} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(extraJsonLd).replace(/</g, "\\u003c") }} />}
     <div className="page-intro"><h1>{article.title}</h1><p>{article.description}</p></div>
-    {info === "unsubscribe" ? <div className="panel"><Subscribe unsubscribe /></div> : <div className="support-cards">{article.sections.map(([heading, body]) => <article className="panel" key={heading}><h2>{heading}</h2><p>{body}</p></article>)}</div>}
+    {info === "unsubscribe" ? <div className="panel"><Subscribe unsubscribe /></div> : <div className="support-cards">{article.sections.map(([heading, body]) => <article className="panel" key={heading}><h2>{heading}</h2><p>{body.split(supportEmail).reduce<React.ReactNode[]>((parts, text, index) => {
+      if (index > 0) parts.push(<a key={index} href={`mailto:${supportEmail}`}>{supportEmail}</a>);
+      parts.push(text);
+      return parts;
+    }, [])}</p></article>)}</div>}
     <div className="button-row"><Link className="button secondary" href={info === "help" ? "/track" : "/help"}>{info === "help" ? "Track an order" : "Get help"} <ArrowRight size={16} /></Link><Link className="text-link" href="/shop">Browse bottles</Link></div>
   </section>;
 }
