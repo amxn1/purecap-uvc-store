@@ -1,3 +1,4 @@
+import { sellableLots } from "./inventory-filter.js";
 import mongoose from "mongoose";
 import { ApiError } from "./http.js";
 import { Coupon, Inventory, Order, PaymentAttempt, Reservation } from "./models/index.js";
@@ -8,7 +9,7 @@ export async function reserveStock(orderId, items, session) {
   const lines = [];
   for (const item of items) {
     let remaining = item.quantity;
-    const lots = await Inventory.find({ variantId: item.variantId, kind: "sellable", status: "available" })
+    const lots = await Inventory.find({ variantId: item.variantId, ...sellableLots, status: "available" })
       .sort({ createdAt: 1, _id: 1 }).session(session).lean();
     for (const lot of lots) {
       const quantity = Math.min(remaining, lot.onHand - lot.reserved - lot.held);
@@ -21,7 +22,7 @@ export async function reserveStock(orderId, items, session) {
   }
   for (const { inventoryId, quantity } of lines) {
     const result = await Inventory.updateOne({
-      _id: inventoryId, status: "available", kind: "sellable",
+      _id: inventoryId, status: "available", ...sellableLots,
       $expr: { $gte: [{ $subtract: [{ $subtract: ["$onHand", "$reserved"] }, "$held"] }, quantity] },
     }, {
       $inc: { reserved: quantity },

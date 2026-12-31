@@ -1,3 +1,4 @@
+import { sellableLots } from "./inventory-filter.js";
 import { releaseExpiredReservations } from "./reservations.js";
 import mongoose from "mongoose";
 import { z } from "zod";
@@ -121,7 +122,7 @@ export async function withAvailability(variants, session = null) {
   await releaseExpiredReservations();
   const ids = variants.map((variant) => variant._id);
   const lots = await Inventory.aggregate([
-    { $match: { variantId: { $in: ids }, status: "available", kind: "sellable" } },
+    { $match: { variantId: { $in: ids }, status: "available", ...sellableLots } },
     { $group: { _id: "$variantId", quantity: { $sum: {
       $max: [0, { $subtract: [{ $subtract: ["$onHand", "$reserved"] }, "$held"] }]
     } } } }
@@ -199,7 +200,7 @@ async function couponDiscount(code, items, available, usingDatabase) {
 }
 
 async function setVariantStock(variantId, availableQuantity, actorId, session) {
-  const lot = await Inventory.findOne({ variantId, kind: "sellable" }).session(session);
+  const lot = await Inventory.findOne({ variantId, ...sellableLots }).session(session);
   if (lot) {
     const nextOnHand = availableQuantity + (lot.reserved || 0) + (lot.held || 0);
     const delta = nextOnHand - lot.onHand;

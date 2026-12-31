@@ -91,7 +91,15 @@ type SupportTicket = {
   createdAt: string;
 };
 
+const actionItems = [
+  { key: "refunds", label: "Pending refunds", href: "/admin/orders" },
+  { key: "reviews", label: "Reviews awaiting moderation", href: "/admin/reviews" },
+  { key: "support", label: "Open support cases", href: "/admin/support" },
+  { key: "lowStock", label: "Low-stock variants", href: "/admin/inventory" },
+] as const;
+
 type Dashboard = {
+  actionNeeded?: Partial<Record<(typeof actionItems)[number]["key"], number>>;
   services?: {
     checkout: boolean; gateway: string; webhook: boolean; authentication: boolean;
     email: string; delivery: boolean; https: boolean;
@@ -160,6 +168,7 @@ type MediaSignResult = {
 
 function DashboardView({ data }: { data?: Dashboard }) {
   const services = data?.services;
+  const actions = actionItems.filter(({ key }) => data?.actionNeeded?.[key] !== undefined);
   const max = Math.max(1, ...(data?.dailyRevenue.map((item) => item.revenuePaise) ?? []));
   return <>
     <div className="admin-kpis">
@@ -167,6 +176,15 @@ function DashboardView({ data }: { data?: Dashboard }) {
       <div className="kpi"><div><span>Collected revenue</span><strong>{data ? money(data.revenuePaise) : "—"}</strong>{data && (data.refundedPaise ?? 0) > 0 && <small className="muted">Net {money(data.netRevenuePaise ?? data.revenuePaise)} · Refunded {money(data.refundedPaise ?? 0)}</small>}</div><span className="workspace-icon" aria-hidden="true"><CircleDollarSign size={19} /></span></div>
       <div className="kpi"><div><span>Low-stock variants</span><strong>{data?.lowStock ?? "—"}</strong></div><span className="workspace-icon" aria-hidden="true"><Warehouse size={19} /></span></div>
     </div>
+    {actions.length > 0 && <section className="panel" aria-labelledby="action-needed-heading">
+      <h2 id="action-needed-heading">Action needed</h2>
+      <dl className="spec-list">
+        {actions.map(({ key, label, href }) => <div key={key}>
+          <dt><Link href={href}>{label}</Link></dt>
+          <dd>{data?.actionNeeded?.[key]}</dd>
+        </div>)}
+      </dl>
+    </section>}
     {services && <section className="panel">
       <h2>Store configuration</h2>
       <p className="muted">These checks show server settings. Confirm payment and email delivery with a test order.</p>

@@ -1,8 +1,9 @@
+import { sellableLots } from "./inventory-filter.js";
 import { releaseExpiredReservations } from "./reservations.js";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { ApiError, send } from "./http.js";
-import { Inventory, Order } from "./models/index.js";
+import { Inventory, Order, Refund, Review, SupportTicket } from "./models/index.js";
 import { activityReport } from "./insights.js";
 import { authConfigured, gatewayConfigured, paymentsEnabled, webhookConfigured } from "./config.js";
 import { deliveryReady } from "./mail.js";
@@ -104,7 +105,7 @@ export function analyticsHandlers(config) {
         },
       ]),
       Inventory.aggregate([
-        { $match: { kind: "sellable" } },
+        { $match: sellableLots },
         {
           $group: {
             _id: "$variantId",
@@ -158,6 +159,16 @@ export function analyticsHandlers(config) {
   return {
     async view(req, res) {
       const data = await summary(req.query);
+      const can = permission => req.user.role === "super_admin" || req.user.permissions.includes(permission);
+      const [refunds, reviews, support] = await Promise.all([
+        can("orders:read") ? Refund.countDocuments({ status: "pending" }) : undefined,
+        can("reviews:moderate") ? Review.countDocuments({ status: "pending" }) : undefined,
+        can("support:read") ? SupportTicket.countDocuments({ status: { $in: ["open", "in_progress"] } }) : undefined,
+      ]);
+      data.actionNeeded = {
+        refunds, reviews, support,
+        lowStock: can("inventory:read") ? data.lowStock : undefined,
+      };
       if (req.user.role === "super_admin") data.services = serviceChecks(config);
       return send(res, data);
     },

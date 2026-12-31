@@ -1,3 +1,4 @@
+import { sellableLots } from "./inventory-filter.js";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { recordAudit } from "./audit.js";
@@ -203,7 +204,7 @@ export function orderHandlers(config) {
         for (const alloc of allocations) {
           const line = order.items.id(alloc.lineId);
           const result = await Inventory.updateOne(
-            { _id: alloc.inventoryId, variantId: line?.variantId, kind: "sellable", status: "available", reserved: { $gte: alloc.quantity }, onHand: { $gte: alloc.quantity } },
+            { _id: alloc.inventoryId, variantId: line?.variantId, ...sellableLots, status: "available", reserved: { $gte: alloc.quantity }, onHand: { $gte: alloc.quantity } },
             {
               $inc: { onHand: -alloc.quantity, reserved: -alloc.quantity },
               $push: { movements: { actorId, orderId: order._id, kind: "ship", quantity: -alloc.quantity, reason: "Order shipped" } },

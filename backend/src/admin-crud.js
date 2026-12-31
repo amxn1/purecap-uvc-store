@@ -1,3 +1,4 @@
+import { sellableLots } from "./inventory-filter.js";
 import { releaseExpiredReservations } from "./reservations.js";
 import { createHash, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
@@ -172,7 +173,7 @@ export function adminCrudHandlers(config) {
       await releaseExpiredReservations();
       const kindQuery = req.query?.kind;
       const filter = kindQuery === "sellable" || kindQuery === "spare"
-        ? { kind: kindQuery }
+        ? (kindQuery === "sellable" ? sellableLots : { kind: "spare" })
         : {};
       const lots = await Inventory.find(filter).sort({ updatedAt: -1 }).limit(100).lean();
       const variants = await Variant.find({ _id: { $in: lots.map((l) => l.variantId) } }).lean();

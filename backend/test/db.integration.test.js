@@ -232,7 +232,9 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
     const opsToken = (await opsLogin.json()).data.accessToken;
     const opsDashboard = await apiFetch("/admin/dashboard", { headers: { Authorization: `Bearer ${opsToken}` } });
     assert.equal(opsDashboard.status, 200);
-    assert.ok(!("services" in (await opsDashboard.json()).data));
+    const opsOverview = (await opsDashboard.json()).data;
+    assert.ok(!("services" in opsOverview));
+    assert.deepEqual(opsOverview.actionNeeded, { refunds: 0 });
     for (const path of ["/admin/analytics", "/admin/analytics/acquisition", "/admin/feedback"]) {
       assert.equal((await apiFetch(path, { headers: { Authorization: `Bearer ${opsToken}` } })).status, 403);
     }
@@ -314,6 +316,7 @@ test("live MongoDB replica-set integration suite", { timeout: 180_000 }, async (
     }, adminHeaders));
     assert.equal(spareRes.status, 201);
 
+    await Inventory.collection.updateOne({ variantId: new mongoose.Types.ObjectId(primaryVariantId), kind: "sellable" }, { $unset: { kind: "" } });
     const invList = await (await apiFetch("/admin/inventory?kind=sellable", { headers: adminHeaders })).json();
     const sellableLot = invList.data.find((l) => l.variantId === primaryVariantId);
     assert.ok(sellableLot);
